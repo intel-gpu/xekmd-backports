@@ -110,6 +110,9 @@ static inline class_mutex_intr_t class_mutex_intr_constructor(struct mutex *lock
 		unlikely((_rc - 1) >= -MAX_ERRNO - 1);			\
 	})
 
+#ifdef __DEFINE_GUARD_LOCK_PTR
+#undef __DEFINE_GUARD_LOCK_PTR
+#endif
 #define __DEFINE_GUARD_LOCK_PTR(_name, _exp)				\
 	static __always_inline void *					\
 	class_##_name##_lock_ptr(class_##_name##_t *_T)			\

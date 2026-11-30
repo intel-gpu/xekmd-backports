@@ -1500,7 +1500,11 @@ static int xe_pci_resume(struct device *dev)
 
 	pci_restore_state(pdev);
 
+#ifdef BPM_PCI_DEVRES_ENABLED_PRESENT
+	err = pcim_enable_device(pdev);
+#else
 	err = pci_enable_device(pdev);
+#endif
 	if (err)
 		return err;
 
@@ -1574,7 +1578,11 @@ static int xe_pci_runtime_resume(struct device *dev)
 	pci_restore_state(pdev);
 
 	if (xe->d3cold.allowed) {
+#ifdef BPM_PCI_DEVRES_ENABLED_PRESENT
+		err = pcim_enable_device(pdev);
+#else
 		err = pci_enable_device(pdev);
+#endif
 		if (err)
 			return err;
 

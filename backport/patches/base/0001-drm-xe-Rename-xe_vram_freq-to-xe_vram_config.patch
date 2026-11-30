@@ -1,0 +1,142 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Date: Wed, 18 Nov 2026 22:54:53 +0530
+Subject: [PATCH] drm/xe: Rename xe_vram_freq to xe_vram_config
+
+The tile memory sysfs component is about to expose memory configuration
+beyond frequency, such as maximum bandwidth. Rename xe_vram_freq.c
+and xe_vram_freq.h to xe_vram_config.c xe_vram_config.h.
+xe_vram_freq_sysfs_init() to xe_vram_config_sysfs_init() to reflect that.
+
+No functional change.
+
+Signed-off-by: Nareshkumar Gollakoti <naresh.kumar.g@intel.com>
+Reviewed-by: Badal Nilawar <badal.nilawar@intel.com>
+Link: https://patch.msgid.link/20261118172458.316603-3-naresh.kumar.g@intel.com
+Signed-off-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+(cherry-picked from commit eadf65adb01024411ec848558330505457fe026c drm-xe-next)
+Signed-off-by: Nareshkumar Gollakoti <naresh.kumar.g@intel.com>
+---
+ drivers/gpu/drm/xe/Makefile                         |  2 +-
+ drivers/gpu/drm/xe/xe_tile_sysfs.c                  |  4 ++--
+ .../gpu/drm/xe/{xe_vram_freq.c => xe_vram_config.c} |  8 ++++----
+ drivers/gpu/drm/xe/xe_vram_config.h                 | 13 +++++++++++++
+ drivers/gpu/drm/xe/xe_vram_freq.h                   | 13 -------------
+ 5 files changed, 20 insertions(+), 20 deletions(-)
+ rename drivers/gpu/drm/xe/{xe_vram_freq.c => xe_vram_config.c} (94%)
+ create mode 100644 drivers/gpu/drm/xe/xe_vram_config.h
+ delete mode 100644 drivers/gpu/drm/xe/xe_vram_freq.h
+
+diff --git a/drivers/gpu/drm/xe/Makefile b/drivers/gpu/drm/xe/Makefile
+index 89713216e..1177248b9 100644
+--- a/drivers/gpu/drm/xe/Makefile
++++ b/drivers/gpu/drm/xe/Makefile
+@@ -150,7 +150,7 @@ xe-y += xe_bb.o \
+ 	xe_vm.o \
+ 	xe_vm_madvise.o \
+ 	xe_vram.o \
+-	xe_vram_freq.o \
++	xe_vram_config.o \
+ 	xe_vsec.o \
+ 	xe_wa.o \
+ 	xe_wait_user_fence.o \
+diff --git a/drivers/gpu/drm/xe/xe_tile_sysfs.c b/drivers/gpu/drm/xe/xe_tile_sysfs.c
+index 510aa0ac4..c944579a1 100644
+--- a/drivers/gpu/drm/xe/xe_tile_sysfs.c
++++ b/drivers/gpu/drm/xe/xe_tile_sysfs.c
+@@ -10,7 +10,7 @@
+ #include "xe_device_types.h"
+ #include "xe_pm.h"
+ #include "xe_tile_sysfs.h"
+-#include "xe_vram_freq.h"
++#include "xe_vram_config.h"
+ 
+ static void xe_tile_sysfs_kobj_release(struct kobject *kobj)
+ {
+@@ -49,7 +49,7 @@ int xe_tile_sysfs_init(struct xe_tile *tile)
+ 
+ 	tile->sysfs = &kt->base;
+ 
+-	err = xe_vram_freq_sysfs_init(tile);
++	err = xe_vram_config_sysfs_init(tile);
+ 	if (err)
+ 		goto err_object;
+ 
+diff --git a/drivers/gpu/drm/xe/xe_vram_freq.c b/drivers/gpu/drm/xe/xe_vram_config.c
+similarity index 94%
+rename from drivers/gpu/drm/xe/xe_vram_freq.c
+rename to drivers/gpu/drm/xe/xe_vram_config.c
+index 8717367cc..31a3405c3 100644
+--- a/drivers/gpu/drm/xe/xe_vram_freq.c
++++ b/drivers/gpu/drm/xe/xe_vram_config.c
+@@ -9,10 +9,10 @@
+ #include "xe_pcode.h"
+ #include "xe_pcode_api.h"
+ #include "xe_tile_sysfs.h"
+-#include "xe_vram_freq.h"
++#include "xe_vram_config.h"
+ 
+ /**
+- * DOC: Xe VRAM freq
++ * DOC: Xe VRAM config
+  *
+  * Provides sysfs entries for vram frequency in tile
+  *
+@@ -93,14 +93,14 @@ static void vram_freq_sysfs_fini(void *arg)
+ }
+ 
+ /**
+- * xe_vram_freq_sysfs_init - Initialize vram frequency sysfs component
++ * xe_vram_config_sysfs_init - Initialize vram configuration sysfs component
+  * @tile: Xe Tile object
+  *
+  * It needs to be initialized after the main tile component is ready
+  *
+  * Returns: 0 on success, negative error code on error.
+  */
+-int xe_vram_freq_sysfs_init(struct xe_tile *tile)
++int xe_vram_config_sysfs_init(struct xe_tile *tile)
+ {
+ 	struct xe_device *xe = tile_to_xe(tile);
+ 	struct kobject *kobj;
+diff --git a/drivers/gpu/drm/xe/xe_vram_config.h b/drivers/gpu/drm/xe/xe_vram_config.h
+new file mode 100644
+index 000000000..98903911f
+--- /dev/null
++++ b/drivers/gpu/drm/xe/xe_vram_config.h
+@@ -0,0 +1,13 @@
++/* SPDX-License-Identifier: MIT */
++/*
++ * Copyright © 2023 Intel Corporation
++ */
++
++#ifndef _XE_VRAM_CONFIG_H_
++#define _XE_VRAM_CONFIG_H_
++
++struct xe_tile;
++
++int xe_vram_config_sysfs_init(struct xe_tile *tile);
++
++#endif /* _XE_VRAM_CONFIG_H_ */
+diff --git a/drivers/gpu/drm/xe/xe_vram_freq.h b/drivers/gpu/drm/xe/xe_vram_freq.h
+deleted file mode 100644
+index bf726bc58..000000000
+--- a/drivers/gpu/drm/xe/xe_vram_freq.h
++++ /dev/null
+@@ -1,13 +0,0 @@
+-/* SPDX-License-Identifier: MIT */
+-/*
+- * Copyright © 2023 Intel Corporation
+- */
+-
+-#ifndef _XE_VRAM_FREQ_H_
+-#define _XE_VRAM_FREQ_H_
+-
+-struct xe_tile;
+-
+-int xe_vram_freq_sysfs_init(struct xe_tile *tile);
+-
+-#endif /* _XE_VRAM_FREQ_H_ */
+-- 
+2.43.0
+

@@ -40,6 +40,8 @@ This format provides direct traceability to the Xe KMD Backport and OOT-backport
 
 | Release version | Source | SHA | Commit header |
 |---|---|---|---|
+| `xebr_v7.3.14_261118.16` | | | |
+| | oot-backport/main | [`09a6cc0ac`](<https://github.com/intel-gpu/xekmd-backports/commit/09a6cc0ac7f116bbfca2a6c597c7e3e0680309da>) | drm/xe: Restore PCI devres state on resume |
 | `xebr_v7.3.14_261118.15` | | | |
 | | ML v3 | [Patchwork](<https://patchwork.freedesktop.org/patch/772343/?series=179104&rev=3>) | &#91;TEMP&#93; drm/xe/xe_ras: Skip gpu_health sysfs commands when wedged |
 | | linux-next | [`50da19223`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=50da192235960092901cec01225a9c723b65aeb3>) | drm/xe/hwmon: Expose powerX_cap_max |

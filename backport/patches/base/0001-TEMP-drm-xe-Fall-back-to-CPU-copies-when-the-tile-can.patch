@@ -2,6 +2,7 @@ From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Stuart Summers <stuart.summers@intel.com>
 Date: Fri, 20 Nov 2026 05:47:24 +0000
 Subject: [PATCH] [TEMP] drm/xe: Fall back to CPU copies when the tile cannot blit
+
 xe_migrate_copy() and xe_migrate_clear() emit blitter commands, and the
 copy engine they need lives on the primary GT.  A tile without one can
 still run the migration context for page table updates, but it has no way
@@ -108,11 +109,11 @@ index 4d5e6bd55..8be405a12 100644
  		ret = dma_resv_reserve_fences(bo->ttm.base.resv, 1);
  		if (ret)
 diff --git a/drivers/gpu/drm/xe/xe_migrate.c b/drivers/gpu/drm/xe/xe_migrate.c
-index 9bac29d5a..2dade8703 100644
+index 5b1a1dacc..06f20664f 100644
 --- a/drivers/gpu/drm/xe/xe_migrate.c
 +++ b/drivers/gpu/drm/xe/xe_migrate.c
-@@ -2112,6 +2112,22 @@ void xe_migrate_wait(struct xe_migrate *m)
- 		dma_fence_wait(m->fence, false);
+@@ -2125,6 +2125,22 @@ void xe_migrate_wait(struct xe_migrate *m)
+ 	}
  }
  
 +/**

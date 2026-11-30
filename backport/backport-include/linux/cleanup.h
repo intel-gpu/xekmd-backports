@@ -3,6 +3,7 @@
 #define __BACKPORT_LINUX_CLEANUP_H
 
 #include <linux/errno.h>
+#include <linux/err.h>
 
 #ifdef HAVE_LINUX_CLEANUP_H
 #include_next <linux/cleanup.h>

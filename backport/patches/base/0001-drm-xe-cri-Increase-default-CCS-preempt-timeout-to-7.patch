@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Date: Mon, 23 Nov 2026 18:04:38 +0530
+Subject: [PATCH] drm/xe/cri: Increase default CCS preempt timeout to 7.5s
+
+CRI uses thread-group preemption for compute, as mid-thread preemption
+cannot be used there. A context can then only be preempted at a
+work-group boundary, so the default 640ms preempt timeout is too short
+under concurrency and leads to engine resets. Bump default to 7.5 seconds,
+as per recommendation from compute side..
+
+Cc: Michal Mrozek <michal.mrozek@intel.com>
+Reviewed-by: Matthew Auld <matthew.auld@intel.com>
+Link: https://patch.msgid.link/20261123123436.2114961-4-himal.prasad.ghimiray@intel.com
+Signed-off-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+(cherry-picked from commit 2868e2fa60eb7eaa7ef80cdd11f887e2947ebaa3 drm-xe-next)
+Signed-off-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+---
+ drivers/gpu/drm/xe/xe_hw_engine.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/drivers/gpu/drm/xe/xe_hw_engine.c b/drivers/gpu/drm/xe/xe_hw_engine.c
+index 55ee0c8..f7599fb 100644
+--- a/drivers/gpu/drm/xe/xe_hw_engine.c
++++ b/drivers/gpu/drm/xe/xe_hw_engine.c
+@@ -581,6 +581,13 @@ static void hw_engine_init_early(struct xe_gt *gt, struct xe_hw_engine *hwe,
+ 			}
+ 		}
+ 
++		/* CRI compute uses thread-group preemption, which needs a longer timeout */
++		if (gt_to_xe(gt)->info.platform == XE_CRESCENTISLAND &&
++		    hwe->class == XE_ENGINE_CLASS_COMPUTE)
++			hwe->eclass->sched_props.preempt_timeout_us =
++				min_t(u32, 7500 * 1000,
++				      hwe->eclass->sched_props.preempt_timeout_max);
++
+ 		/* Record default props */
+ 		hwe->eclass->defaults = hwe->eclass->sched_props;
+ 	}
+-- 
+2.43.0
+

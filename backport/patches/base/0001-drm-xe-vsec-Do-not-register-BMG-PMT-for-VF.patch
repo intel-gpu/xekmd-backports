@@ -1,22 +1,24 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: "Michael J. Ruhl" <michael.j.ruhl@intel.com>
-Date: Fri, 18 Sep 2026 06:17:57 -0700
-Subject: [PATCH] [TEMP] drm/xe/vsec: Do not register BMG PMT for VF
+Date: Mon, 23 Nov 2026 18:07:56 -0800
+Subject: [PATCH] drm/xe/vsec: Do not register BMG PMT for VF
 
 BMG PMT is not supported for VF nodes.
 
 If IS_SRIOV_VF() is true, do NOT register with PMT.
 
-Signed-off-by: Michael J. Ruhl <michael.j.ruhl@intel.com>
 Reviewed-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
-(backported from https://patchwork.freedesktop.org/series/160717/#rev12)
-Signed-off-by: Rachapalli Bandi Jagadeesh <jagadeesh.rachapalli.bandi@intel.com>
+Signed-off-by: Michael J. Ruhl <michael.j.ruhl@intel.com>
+Link: https://patch.msgid.link/20261124020752.30551-25-michael.j.ruhl@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+(cherry-picked from commit 96bda3901ad2490e04dc75562c769b673e148167 linux-next)
+Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
 ---
  drivers/gpu/drm/xe/xe_vsec.c | 8 +++++---
  1 file changed, 5 insertions(+), 3 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/xe_vsec.c b/drivers/gpu/drm/xe/xe_vsec.c
-index a9baf0bfe..481bcbcc6 100644
+index a9baf0bfe572..178f22db4046 100644
 --- a/drivers/gpu/drm/xe/xe_vsec.c
 +++ b/drivers/gpu/drm/xe/xe_vsec.c
 @@ -149,6 +149,8 @@ int xe_pmt_telem_read(struct device *dev, u32 guid, u64 *data, loff_t user_offse
@@ -42,7 +44,7 @@ index a9baf0bfe..481bcbcc6 100644
  	if (xe->info.platform > XE_BATTLEMAGE)
  		return XE_VSEC_UNKNOWN;
  
-+	if (IS_SRIOV_VF(xe) && (xe->info.platform == XE_BATTLEMAGE))
++	if (IS_SRIOV_VF(xe) && xe->info.platform == XE_BATTLEMAGE)
 +		return XE_VSEC_UNKNOWN;
 +
  	return vsec_platforms[xe->info.platform];

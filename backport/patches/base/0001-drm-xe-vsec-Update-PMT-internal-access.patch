@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: "Michael J. Ruhl" <michael.j.ruhl@intel.com>
-Date: Wed, 16 Sep 2026 13:11:57 -0700
-Subject: [PATCH] [TEMP] drm/xe/vsec: Update PMT internal access
+Date: Mon, 23 Nov 2026 18:08:09 -0800
+Subject: [PATCH] drm/xe/vsec: Update PMT internal access
 
 Current PMT internal access assumes BMG devices.
 
@@ -11,17 +11,18 @@ Minor cleanup for a newly unused parameter (mmio).
 
 Reviewed-by: Karthik Poosa <karthik.poosa@intel.com>
 Signed-off-by: Michael J. Ruhl <michael.j.ruhl@intel.com>
-(backported from https://patchwork.freedesktop.org/series/160717/#rev12)
-Signed-off-by: Rachapalli Bandi Jagadeesh <jagadeesh.rachapalli.bandi@intel.com>
-Signed-off-by: SYS SEOS AUTOBACKPORT <sys_seos_autobackport@intel.com>
+Link: https://patch.msgid.link/20261124020752.30551-38-michael.j.ruhl@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+(cherry-picked from commit 13259c11e7f6d2aba5589acb0d1a183fd58ec752 linux-next)
+Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
 ---
  drivers/gpu/drm/xe/xe_debugfs.c | 26 ++++++++++++++------------
  drivers/gpu/drm/xe/xe_hwmon.c   | 10 ++++++++--
- drivers/gpu/drm/xe/xe_pcode.c   |  9 +++++++--
- 3 files changed, 29 insertions(+), 16 deletions(-)
+ drivers/gpu/drm/xe/xe_pcode.c   | 10 ++++++++--
+ 3 files changed, 30 insertions(+), 16 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/xe_debugfs.c b/drivers/gpu/drm/xe/xe_debugfs.c
-index 8a470fe96..b56e4aad4 100644
+index 342182d5ecda..578ee973d159 100644
 --- a/drivers/gpu/drm/xe/xe_debugfs.c
 +++ b/drivers/gpu/drm/xe/xe_debugfs.c
 @@ -5,6 +5,7 @@
@@ -32,7 +33,7 @@ index 8a470fe96..b56e4aad4 100644
  #include <linux/bits.h>
  #include <linux/debugfs.h>
  #include <linux/fault-inject.h>
-@@ -19,7 +20,6 @@
+@@ -21,7 +22,6 @@
  #include "xe_gt.h"
  #include "xe_gt_debugfs.h"
  #include "xe_hw_engine.h"
@@ -40,7 +41,7 @@ index 8a470fe96..b56e4aad4 100644
  #include "xe_pagefault.h"
  #include "xe_pcode.h"
  #include "xe_pm.h"
-@@ -147,15 +147,20 @@ static void xe_fault_inject_debugfs_register(struct xe_device *xe,
+@@ -149,15 +149,20 @@ static void xe_fault_inject_debugfs_register(struct xe_device *xe,
  	}
  }
  
@@ -66,7 +67,7 @@ index 8a470fe96..b56e4aad4 100644
  	if (ret != sizeof(residency)) {
  		drm_warn(&xe->drm, "%s counter failed to read, ret %d\n", name, ret);
  		return;
-@@ -294,13 +299,12 @@ static int pcode_info(struct seq_file *m, void *data)
+@@ -296,13 +301,12 @@ static int pcode_info(struct seq_file *m, void *data)
  static int dgfx_pkg_residencies_show(struct seq_file *m, void *data)
  {
  	struct xe_device *xe;
@@ -81,7 +82,7 @@ index 8a470fe96..b56e4aad4 100644
  	static const struct {
  		u32 offset;
  		const char *name;
-@@ -314,7 +318,7 @@ static int dgfx_pkg_residencies_show(struct seq_file *m, void *data)
+@@ -316,7 +320,7 @@ static int dgfx_pkg_residencies_show(struct seq_file *m, void *data)
  	};
  
  	for (int i = 0; i < ARRAY_SIZE(residencies); i++)
@@ -90,7 +91,7 @@ index 8a470fe96..b56e4aad4 100644
  
  	return 0;
  }
-@@ -322,13 +326,11 @@ static int dgfx_pkg_residencies_show(struct seq_file *m, void *data)
+@@ -324,13 +328,11 @@ static int dgfx_pkg_residencies_show(struct seq_file *m, void *data)
  static int dgfx_pcie_link_residencies_show(struct seq_file *m, void *data)
  {
  	struct xe_device *xe;
@@ -104,7 +105,7 @@ index 8a470fe96..b56e4aad4 100644
  
  	static const struct {
  		u32 offset;
-@@ -340,7 +342,7 @@ static int dgfx_pcie_link_residencies_show(struct seq_file *m, void *data)
+@@ -342,7 +344,7 @@ static int dgfx_pcie_link_residencies_show(struct seq_file *m, void *data)
  	};
  
  	for (int i = 0; i < ARRAY_SIZE(residencies); i++)
@@ -114,10 +115,10 @@ index 8a470fe96..b56e4aad4 100644
  	return 0;
  }
 diff --git a/drivers/gpu/drm/xe/xe_hwmon.c b/drivers/gpu/drm/xe/xe_hwmon.c
-index b5c86336b..3f20a9e27 100644
+index 4dfe910e19a6..c84bcfaea98d 100644
 --- a/drivers/gpu/drm/xe/xe_hwmon.c
 +++ b/drivers/gpu/drm/xe/xe_hwmon.c
-@@ -602,9 +602,15 @@ xe_hwmon_energy_get(struct xe_hwmon *hwmon, int channel, long *energy)
+@@ -603,9 +603,15 @@ xe_hwmon_energy_get(struct xe_hwmon *hwmon, int channel, long *energy)
  
  	if (hwmon->xe->info.platform == XE_BATTLEMAGE) {
  		u64 pmt_val;
@@ -129,17 +130,17 @@ index b5c86336b..3f20a9e27 100644
 +		if (ret) {
 +			drm_warn(&hwmon->xe->drm, "PMT device is not available: %d\n", ret);
 +			*energy = 0;
-+			return 0;
++			return ret;
 +		}
 +		ret = xe_pmt_telem_read(hwmon->xe->drm.dev, guid,
  					&pmt_val, BMG_ENERGY_STATUS_PMT_OFFSET,	sizeof(pmt_val));
  		if (ret != sizeof(pmt_val)) {
  			drm_warn(&hwmon->xe->drm, "energy read from pmt failed, ret %d\n", ret);
 diff --git a/drivers/gpu/drm/xe/xe_pcode.c b/drivers/gpu/drm/xe/xe_pcode.c
-index da2e736c5..708239e34 100644
+index 8c901e54f384..fa9f45d565cb 100644
 --- a/drivers/gpu/drm/xe/xe_pcode.c
 +++ b/drivers/gpu/drm/xe/xe_pcode.c
-@@ -366,11 +366,16 @@ ALLOW_ERROR_INJECTION(xe_pcode_probe_early, ERRNO); /* See xe_pci_probe */
+@@ -365,11 +365,17 @@ ALLOW_ERROR_INJECTION(xe_pcode_probe_early, ERRNO); /* See xe_pci_probe */
  int xe_get_pcode_version(struct xe_device *xe, struct xe_pcode_version *version)
  {
  	int ret = 0;
@@ -154,6 +155,7 @@ index da2e736c5..708239e34 100644
 +		xe_warn(xe, "PMT device is not available: %d\n", ret);
 +		return ret;
 +	}
++
 +	ret = xe_pmt_telem_read(xe->drm.dev, guid,
  				(u64 *)version, PUNIT_VERSION_OFFSET, sizeof(*version));
  	if (ret != sizeof(*version)) {

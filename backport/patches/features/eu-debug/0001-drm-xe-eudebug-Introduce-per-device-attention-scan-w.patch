@@ -36,16 +36,18 @@ Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
  drivers/gpu/drm/xe/regs/xe_gt_regs.h     |   7 +
  drivers/gpu/drm/xe/xe_device.c           |   2 +
  drivers/gpu/drm/xe/xe_device_types.h     |   3 +
- drivers/gpu/drm/xe/xe_eudebug.c          | 410 ++++++++++++++++++++++++++++++-
+ drivers/gpu/drm/xe/xe_eudebug.c          | 410 ++++++++++++++++++++++-
  drivers/gpu/drm/xe/xe_eudebug.h          |   2 +
- drivers/gpu/drm/xe/xe_eudebug_types.h    |  32 +++
- drivers/gpu/drm/xe/xe_gt_debug.c         | 148 +++++++++++
+ drivers/gpu/drm/xe/xe_eudebug_types.h    |  32 ++
+ drivers/gpu/drm/xe/xe_gt_debug.c         | 148 ++++++++
  drivers/gpu/drm/xe/xe_gt_debug.h         |  20 ++
  include/uapi/drm/xe_drm_eudebug.h        |  12 +
  11 files changed, 636 insertions(+), 2 deletions(-)
+ create mode 100644 drivers/gpu/drm/xe/xe_gt_debug.c
+ create mode 100644 drivers/gpu/drm/xe/xe_gt_debug.h
 
 diff --git a/drivers/gpu/drm/xe/Makefile b/drivers/gpu/drm/xe/Makefile
-index aa16a83bf..c85cbb4d1 100644
+index aa37eb610..c5845ba2c 100644
 --- a/drivers/gpu/drm/xe/Makefile
 +++ b/drivers/gpu/drm/xe/Makefile
 @@ -58,6 +58,7 @@ xe-y += xe_bb.o \
@@ -57,10 +59,10 @@ index aa16a83bf..c85cbb4d1 100644
  	xe_gt_sysfs.o \
  	xe_gt_throttle.o \
 diff --git a/drivers/gpu/drm/xe/regs/xe_engine_regs.h b/drivers/gpu/drm/xe/regs/xe_engine_regs.h
-index 0f3b79e72..22cc33c87 100644
+index 2835a8d3b..c95650a67 100644
 --- a/drivers/gpu/drm/xe/regs/xe_engine_regs.h
 +++ b/drivers/gpu/drm/xe/regs/xe_engine_regs.h
-@@ -160,6 +160,7 @@
+@@ -175,6 +175,7 @@
  #define   IDLE_DELAY				REG_GENMASK(20, 0)
  
  #define RING_CURRENT_LRCA(base)			XE_REG((base) + 0x240)
@@ -69,10 +71,10 @@ index 0f3b79e72..22cc33c87 100644
  #define RING_CONTEXT_CONTROL(base)		XE_REG((base) + 0x244, XE_REG_OPTION_MASKED)
  #define	  CTX_CTRL_PXP_ENABLE			REG_BIT(10)
 diff --git a/drivers/gpu/drm/xe/regs/xe_gt_regs.h b/drivers/gpu/drm/xe/regs/xe_gt_regs.h
-index f97d786d8..86df418ff 100644
+index 2b534bc7e..9bb5d2b84 100644
 --- a/drivers/gpu/drm/xe/regs/xe_gt_regs.h
 +++ b/drivers/gpu/drm/xe/regs/xe_gt_regs.h
-@@ -528,6 +528,8 @@
+@@ -542,6 +542,8 @@
  #define   DISABLE_ECC				REG_BIT(5)
  #define   ENABLE_PREFETCH_INTO_IC		REG_BIT(3)
  
@@ -81,7 +83,7 @@ index f97d786d8..86df418ff 100644
  #define ROW_CHICKEN4				XE_REG_MCR(0xe48c, XE_REG_OPTION_MASKED)
  #define   DISABLE_GRF_CLEAR			REG_BIT(13)
  #define   XEHP_DIS_BBL_SYSPIPE			REG_BIT(11)
-@@ -627,6 +629,11 @@
+@@ -644,6 +646,11 @@
  #define   CCS_MODE_CSLICE(cslice, ccs) \
  	((ccs) << ((cslice) * CCS_MODE_CSLICE_WIDTH))
  
@@ -94,10 +96,10 @@ index f97d786d8..86df418ff 100644
  
  /* Applicable for all FORCEWAKE_DOMAIN and FORCEWAKE_ACK_DOMAIN regs */
 diff --git a/drivers/gpu/drm/xe/xe_device.c b/drivers/gpu/drm/xe/xe_device.c
-index 0506cee91..3a1ed9b82 100644
+index 6cb353f62..1e661ee7a 100644
 --- a/drivers/gpu/drm/xe/xe_device.c
 +++ b/drivers/gpu/drm/xe/xe_device.c
-@@ -1158,6 +1158,8 @@ int xe_device_probe(struct xe_device *xe)
+@@ -1167,6 +1167,8 @@ int xe_device_probe(struct xe_device *xe)
  
  	xe_debugfs_register(xe);
  
@@ -105,12 +107,12 @@ index 0506cee91..3a1ed9b82 100644
 +
  	err = xe_hwmon_register(xe);
  	if (err)
- 		goto err_unregister_display;
+ 		goto err_unregister_vsec;
 diff --git a/drivers/gpu/drm/xe/xe_device_types.h b/drivers/gpu/drm/xe/xe_device_types.h
-index aa89c4076..85f03bb8c 100644
+index fe920d8a8..3103391bb 100644
 --- a/drivers/gpu/drm/xe/xe_device_types.h
 +++ b/drivers/gpu/drm/xe/xe_device_types.h
-@@ -657,6 +657,9 @@ struct xe_device {
+@@ -645,6 +645,9 @@ struct xe_device {
  
  		/** @eudebug.discovery_lock: used for discovery to block xe ioctls */
  		struct rw_semaphore discovery_lock;

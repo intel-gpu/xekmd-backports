@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: "Michael J. Ruhl" <michael.j.ruhl@intel.com>
-Date: Fri, 18 Sep 2026 06:18:08 -0700
-Subject: [PATCH] [TEMP] drm/xe/vsec: Support late bind fw information
+Date: Mon, 23 Nov 2026 18:08:07 -0800
+Subject: [PATCH] drm/xe/vsec: Support late bind fw information
 
 CRI FW is loaded on power on.  Because of this, access to the FW cannot
 be done until it is running.
@@ -9,33 +9,46 @@ be done until it is running.
 Update the XE PMT probe and access to check for late bind devices,
 verify, and wait for the appropriate FW state before probe or access.
 
+Reviewed-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
 Signed-off-by: Michael J. Ruhl <michael.j.ruhl@intel.com>
-(backported from https://patchwork.freedesktop.org/series/160717/#rev12)
-Signed-off-by: Rachapalli Bandi Jagadeesh <jagadeesh.rachapalli.bandi@intel.com>
+Link: https://patch.msgid.link/20261124020752.30551-36-michael.j.ruhl@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+(cherry-picked from commit 3b4cc31db44076f065c3bd613f338c2de7d5bbc5 linux-next)
+Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
 ---
- drivers/gpu/drm/xe/xe_device.c       |   4 +-
+ drivers/gpu/drm/xe/xe_device.c       |   5 +-
  drivers/gpu/drm/xe/xe_device_types.h |   5 ++
- drivers/gpu/drm/xe/xe_vsec.c         | 129 ++++++++++++++++++++++++++-
- drivers/gpu/drm/xe/xe_vsec.h         |   2 +-
- 4 files changed, 134 insertions(+), 6 deletions(-)
+ drivers/gpu/drm/xe/xe_vsec.c         | 122 +++++++++++++++++++++++++--
+ drivers/gpu/drm/xe/xe_vsec.h         |   1 +
+ 4 files changed, 127 insertions(+), 6 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/xe_device.c b/drivers/gpu/drm/xe/xe_device.c
-index 8d6b91a2a..9d124800d 100644
 --- a/drivers/gpu/drm/xe/xe_device.c
 +++ b/drivers/gpu/drm/xe/xe_device.c
-@@ -1175,7 +1175,9 @@ int xe_device_probe(struct xe_device *xe)
- 	if (err)
- 		goto err_unregister_display;
- 
--	xe_vsec_init(xe);
-+	err = xe_vsec_init(xe);
-+	if (err)
-+		goto err_unregister_display;
- 
+@@ -1150,7 +1150,7 @@ int xe_device_probe(struct xe_device *xe)
  	xe_debugfs_register(xe);
  
+ 	err = xe_hwmon_register(xe);
+ 	if (err)
+-		goto err_unregister_display;
++		goto err_unregister_vsec;
+ 
+ 	err = xe_i2c_probe(xe);
+@@ -1174,5 +1176,7 @@ int xe_device_probe(struct xe_device *xe)
+ 	return 0;
+ 
++err_unregister_vsec:
++	xe_vsec_remove(xe);
+ err_unregister_display:
+ 	xe_display_unregister(xe);
+ 	drm_dev_unregister(&xe->drm);
+@@ -1184,3 +1188,4 @@ int xe_device_probe(struct xe_device *xe)
+ void xe_device_remove(struct xe_device *xe)
+ {
++	xe_vsec_remove(xe);
+ 	xe_display_unregister(xe);
 diff --git a/drivers/gpu/drm/xe/xe_device_types.h b/drivers/gpu/drm/xe/xe_device_types.h
-index bde3284a0..1dfa7ecc0 100644
+index 28b1669a14d8..d1bdd3a872a8 100644
 --- a/drivers/gpu/drm/xe/xe_device_types.h
 +++ b/drivers/gpu/drm/xe/xe_device_types.h
 @@ -7,6 +7,7 @@
@@ -46,7 +59,7 @@ index bde3284a0..1dfa7ecc0 100644
  
  #include <drm/drm_device.h>
  #include <drm/drm_file.h>
-@@ -476,6 +477,10 @@ struct xe_device {
+@@ -487,6 +488,10 @@ struct xe_device {
  		struct mutex lock;
  		/** @pmt.base_offset: device specific base offset */
  		u64 base_offset;
@@ -58,7 +71,7 @@ index bde3284a0..1dfa7ecc0 100644
  
  	/** @soc_remapper: SoC remapper object */
 diff --git a/drivers/gpu/drm/xe/xe_vsec.c b/drivers/gpu/drm/xe/xe_vsec.c
-index 0f6e3be52..5384fef5e 100644
+index 77fbb1257e09..56aab437777a 100644
 --- a/drivers/gpu/drm/xe/xe_vsec.c
 +++ b/drivers/gpu/drm/xe/xe_vsec.c
 @@ -3,6 +3,7 @@
@@ -67,9 +80,9 @@ index 0f6e3be52..5384fef5e 100644
  #include <linux/cleanup.h>
 +#include <linux/delay.h>
  #include <linux/errno.h>
+ #include <linux/log2.h>
  #include <linux/intel_vsec.h>
- #include <linux/module.h>
-@@ -18,6 +19,7 @@
+@@ -19,6 +20,7 @@
  #include "xe_mmio.h"
  #include "xe_platform_types.h"
  #include "xe_pm.h"
@@ -77,7 +90,7 @@ index 0f6e3be52..5384fef5e 100644
  #include "xe_vsec.h"
  
  #include "regs/xe_pmt.h"
-@@ -173,6 +175,14 @@ enum capability {
+@@ -174,6 +176,14 @@ enum capability {
  	WATCHER,
  };
  
@@ -92,7 +105,7 @@ index 0f6e3be52..5384fef5e 100644
  static int bmg_guid_decode(u32 guid, int *index, u32 *offset)
  {
  	u32 record_id = FIELD_GET(GUID_RECORD_ID, guid);
-@@ -281,6 +291,48 @@ static int xe_guid_decode(u32 guid, int *index, u32 *offset)
+@@ -282,6 +292,53 @@ static int xe_guid_decode(u32 guid, int *index, u32 *offset)
  	return -ENODEV;
  }
  
@@ -115,7 +128,8 @@ index 0f6e3be52..5384fef5e 100644
 +		return;
 +	}
 +
-+	if (!schedule_delayed_work(&xe->pmt.work, msecs_to_jiffies(VSEC_LATE_BIND_DELAY_MSEC)))
++	if (!queue_delayed_work(system_freezable_wq, &xe->pmt.work,
++				msecs_to_jiffies(VSEC_LATE_BIND_DELAY_MSEC)))
 +		xe_pm_runtime_put(xe);
 +}
 +
@@ -131,6 +145,10 @@ index 0f6e3be52..5384fef5e 100644
 +			return true;
 +
 +		msleep(VSEC_LATE_BIND_DELAY_MSEC);
++		if (signal_pending(current)) {
++			drm_warn(&xe->drm, "Late Binding interrupted\n");
++			return false;
++		}
 +	}
 +
 +	drm_warn(&xe->drm, "Late Binding failed to complete\n");
@@ -141,7 +159,7 @@ index 0f6e3be52..5384fef5e 100644
  /**
   * xe_pmt_telem_read - Given a device and a PMT GUID, read data into a buffer
   * @dev: valid Xe device
-@@ -343,6 +395,11 @@ int xe_pmt_telem_read(struct device *dev, u32 guid, u64 *data, loff_t user_offse
+@@ -344,6 +401,11 @@ int xe_pmt_telem_read(struct device *dev, u32 guid, u64 *data, loff_t user_offse
  		goto dev_exit;
  	}
  
@@ -151,17 +169,17 @@ index 0f6e3be52..5384fef5e 100644
 +	}
 +
  	scoped_guard(mutex, &xe->pmt.lock) {
- 		/* set SoC re-mapper index register based on GUID memory region */
- 		xe->soc_remapper.set_telem_region(xe, mem_region);
-@@ -350,6 +407,7 @@ int xe_pmt_telem_read(struct device *dev, u32 guid, u64 *data, loff_t user_offse
- 		memcpy_fromio(data, telem_addr, count);
+ 		u32 device_id = FIELD_GET(GUID_DEVICE_ID, guid);
+ 
+@@ -356,6 +418,7 @@ int xe_pmt_telem_read(struct device *dev, u32 guid, u64 *data, loff_t user_offse
+ 			xe->soc_remapper.set_telem_region(xe, CRI_IDX_TELEM_DISCOVERY);
  	}
  
 +runtime_exit:
  	xe_pm_runtime_put(xe);
  
  dev_exit:
-@@ -397,6 +455,10 @@ static int xe_pmt_read_reg(struct device *dev, u32 guid, u32 *reg, u32 offset)
+@@ -474,6 +537,10 @@ static int xe_pmt_read_reg(struct device *dev, u32 guid, u32 *reg, u32 offset)
  	disc_addr += inst + offset;
  
  	xe_pm_runtime_get(xe);
@@ -172,15 +190,15 @@ index 0f6e3be52..5384fef5e 100644
  
  	scoped_guard(mutex, &xe->pmt.lock) {
  		xe->soc_remapper.set_telem_region(xe, CRI_IDX_TELEM_DISCOVERY);
-@@ -404,6 +466,7 @@ static int xe_pmt_read_reg(struct device *dev, u32 guid, u32 *reg, u32 offset)
+@@ -481,6 +548,7 @@ static int xe_pmt_read_reg(struct device *dev, u32 guid, u32 *reg, u32 offset)
  		*reg = readl(disc_addr);
  	}
  
 +runtime_exit:
  	xe_pm_runtime_put(xe);
  
- dev_exit:
-@@ -434,6 +497,10 @@ static int xe_pmt_write_reg(struct device *dev, u32 guid, u32 reg, u32 offset)
+ 	drm_dev_exit(idx);
+@@ -508,6 +576,10 @@ static int xe_pmt_write_reg(struct device *dev, u32 guid, u32 reg, u32 offset)
  	disc_addr += inst + offset;
  
  	xe_pm_runtime_get(xe);
@@ -191,15 +209,15 @@ index 0f6e3be52..5384fef5e 100644
  
  	scoped_guard(mutex, &xe->pmt.lock) {
  		xe->soc_remapper.set_telem_region(xe, CRI_IDX_TELEM_DISCOVERY);
-@@ -441,6 +508,7 @@ static int xe_pmt_write_reg(struct device *dev, u32 guid, u32 reg, u32 offset)
+@@ -515,6 +587,7 @@ static int xe_pmt_write_reg(struct device *dev, u32 guid, u32 reg, u32 offset)
  		writel(reg, disc_addr);
  	}
  
 +runtime_exit:
  	xe_pm_runtime_put(xe);
  
- dev_exit:
-@@ -477,12 +545,46 @@ static enum xe_vsec get_platform_info(struct xe_device *xe)
+ 	drm_dev_exit(idx);
+@@ -551,6 +624,25 @@ static enum xe_vsec get_platform_info(struct xe_device *xe)
  	return vsec_platforms[xe->info.platform];
  }
  
@@ -217,99 +235,65 @@ index 0f6e3be52..5384fef5e 100644
 +	if (!info->headers)
 +		return;
 +
-+	guard(mutex)(&xe->pmt.lock);
-+
 +	info->priv_data = &xe_cri_pmt_cb;
-+	xe->soc_remapper.set_telem_region(xe, CRI_IDX_TELEM_DISCOVERY);
 +
 +	intel_vsec_register(dev, info);
-+}
-+
-+static void vsec_disable_late_bind_work(void *arg)
-+{
-+	struct xe_device *xe = arg;
-+
-+	/*
-+	 * If the queued work is canceled, the runtime reference needs to be
-+	 * released here.
-+	 */
-+	if (disable_delayed_work_sync(&xe->pmt.work))
-+		xe_pm_runtime_put(xe);
 +}
 +
  /**
   * xe_vsec_init - Initialize resources and add intel_vsec auxiliary
   * interface
-  * @xe: valid xe instance
-  */
--void xe_vsec_init(struct xe_device *xe)
-+int xe_vsec_init(struct xe_device *xe)
- {
- 	struct intel_vsec_platform_info *info;
- 	struct device *dev = xe->drm.dev;
-@@ -490,11 +592,11 @@ void xe_vsec_init(struct xe_device *xe)
- 
- 	platform = get_platform_info(xe);
- 	if (platform == XE_VSEC_UNKNOWN)
--		return;
-+		return 0;
- 
- 	info = &xe_vsec_info[platform];
- 	if (!info->headers)
--		return;
-+		return 0;
- 
- 	switch (platform) {
- 	case XE_VSEC_BMG:
-@@ -504,12 +606,26 @@ void xe_vsec_init(struct xe_device *xe)
- 
+@@ -579,16 +671,36 @@ void xe_vsec_init(struct xe_device *xe)
  	case XE_VSEC_CRI:
  		xe->pmt.base_offset = CRI_PMT_OFFSET;
+ 		info->priv_data = &xe_cri_pmt_cb;
 +
 +		xe->pmt.retry_count = 0;
 +		INIT_DELAYED_WORK(&xe->pmt.work, cri_late_bind_probe_work);
 +
-+		xe_pm_runtime_get_noresume(xe);
 +		if (!xe_sysctrl_is_oobmsm_fw_ready(xe)) {
-+			schedule_delayed_work(&xe->pmt.work,
-+					      msecs_to_jiffies(VSEC_LATE_BIND_DELAY_MSEC));
-+			return devm_add_action_or_reset(xe->drm.dev,
-+							vsec_disable_late_bind_work,
-+							xe);
++			xe_pm_runtime_get_noresume(xe);
++			queue_delayed_work(system_freezable_wq, &xe->pmt.work,
++					   msecs_to_jiffies(VSEC_LATE_BIND_DELAY_MSEC));
++			return;
 +		}
-+
- 		info->priv_data = &xe_cri_pmt_cb;
- 		xe->soc_remapper.set_telem_region(xe, CRI_IDX_TELEM_DISCOVERY);
  		break;
  
  	default:
 -		break;
 +		drm_err(&xe->drm, "Unsupported platform: %u\n", platform);
-+		return 0;
++		return;
  	}
  
- 	/*
-@@ -517,5 +633,10 @@ void xe_vsec_init(struct xe_device *xe)
- 	 * resources.
- 	 */
+-	/*
+-	 * Register a VSEC. Cleanup is handled using device managed
+-	 * resources.
+-	 */
  	intel_vsec_register(dev, info);
-+
-+	if (platform == XE_VSEC_CRI)
-+		xe_pm_runtime_put(xe);
-+
-+	return 0;
  }
++
++/**
++ * xe_vsec_remove - cleanup any outstanding resources
++ * @xe: valid xe instance
++ */
++void xe_vsec_remove(struct xe_device *xe)
++{
++	/* Cleanup on Crescent Isle */
++	if (xe->info.platform == XE_CRESCENTISLAND &&
++	    xe->pmt.base_offset == CRI_PMT_OFFSET &&
++	    disable_delayed_work_sync(&xe->pmt.work))
++		xe_pm_runtime_put(xe);
++}
  MODULE_IMPORT_NS("INTEL_VSEC");
 diff --git a/drivers/gpu/drm/xe/xe_vsec.h b/drivers/gpu/drm/xe/xe_vsec.h
-index a25b4e6e6..c4a1e2fc6 100644
+index a25b4e6e681b..e925dba4158b 100644
 --- a/drivers/gpu/drm/xe/xe_vsec.h
 +++ b/drivers/gpu/drm/xe/xe_vsec.h
-@@ -9,7 +9,7 @@
- struct device;
+@@ -10,6 +10,7 @@ struct device;
  struct xe_device;
  
--void xe_vsec_init(struct xe_device *xe);
-+int xe_vsec_init(struct xe_device *xe);
+ void xe_vsec_init(struct xe_device *xe);
++void xe_vsec_remove(struct xe_device *xe);
  int xe_pmt_telem_read(struct device *dev, u32 guid, u64 *data, loff_t user_offset, u32 count);
  
  #endif

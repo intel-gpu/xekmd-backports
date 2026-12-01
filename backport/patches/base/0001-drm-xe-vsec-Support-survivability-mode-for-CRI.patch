@@ -1,0 +1,121 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Michael J. Ruhl" <michael.j.ruhl@intel.com>
+Date: Mon, 23 Nov 2026 18:08:11 -0800
+Subject: [PATCH] drm/xe/vsec: Support survivability mode for CRI
+
+For survivability mode, CRI can only support access to the
+PUNIT CRASHLOG PMT function.
+
+Create a special config to support survivability mode.
+
+Reviewed-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+Signed-off-by: Michael J. Ruhl <michael.j.ruhl@intel.com>
+Link: https://patch.msgid.link/20261124020752.30551-40-michael.j.ruhl@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+(cherry-picked from commit 9d92bbc2a3fe2ccc0c33f29e0acbca2b71f61261 linux-next)
+Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
+---
+ drivers/gpu/drm/xe/xe_device_types.h |  2 ++
+ drivers/gpu/drm/xe/xe_vsec.c         | 34 +++++++++++++++++++++++++++-
+ 2 files changed, 35 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_device_types.h b/drivers/gpu/drm/xe/xe_device_types.h
+index be6feaff4baa..ae5426717eb4 100644
+--- a/drivers/gpu/drm/xe/xe_device_types.h
++++ b/drivers/gpu/drm/xe/xe_device_types.h
+@@ -494,6 +494,8 @@ struct xe_device {
+ 		u32 retry_count;
+ 		/** @pmt.punit_guid_cache: cache of the PUNIT GUID */
+ 		u32 punit_guid_cache;
++		/** @pmt.survivability_mode: cache of survivability mode state */
++		bool survivability_mode;
+ 	} pmt;
+ 
+ 	/** @soc_remapper: SoC remapper object */
+diff --git a/drivers/gpu/drm/xe/xe_vsec.c b/drivers/gpu/drm/xe/xe_vsec.c
+index bd96539d1bc2..33a5237cf5b4 100644
+--- a/drivers/gpu/drm/xe/xe_vsec.c
++++ b/drivers/gpu/drm/xe/xe_vsec.c
+@@ -20,6 +20,7 @@
+ #include "xe_mmio.h"
+ #include "xe_platform_types.h"
+ #include "xe_pm.h"
++#include "xe_survivability_mode.h"
+ #include "xe_sysctrl.h"
+ #include "xe_vsec.h"
+ 
+@@ -102,10 +103,26 @@ static struct intel_vsec_header *cri_capabilities[] = {
+ 	NULL
+ };
+ 
++static struct intel_vsec_header cri_survivability_crashlog = {
++	.rev = 1,
++	.length = SZ_16,
++	.id = VSEC_ID_CRASHLOG,
++	.num_entries = 1,
++	.entry_size = 6,
++	.tbir = 0,
++	.offset = CRI_PMT_OFFSET + CRI_CRASHLOG_PUNIT_DISC_OFFSET,
++};
++
++static struct intel_vsec_header *cri_survivability_capabilities[] = {
++	&cri_survivability_crashlog,
++	NULL
++};
++
+ enum xe_vsec {
+ 	XE_VSEC_UNKNOWN = 0,
+ 	XE_VSEC_BMG,
+ 	XE_VSEC_CRI,
++	XE_VSEC_CRI_SURVIVABILITY,
+ };
+ 
+ static struct intel_vsec_platform_info xe_vsec_info[] = {
+@@ -117,6 +134,10 @@ static struct intel_vsec_platform_info xe_vsec_info[] = {
+ 		.caps = VSEC_CAP_TELEMETRY | VSEC_CAP_CRASHLOG,
+ 		.headers = cri_capabilities,
+ 	},
++	[XE_VSEC_CRI_SURVIVABILITY] = {
++		.caps = VSEC_CAP_CRASHLOG,
++		.headers = cri_survivability_capabilities,
++	},
+ 	{ }
+ };
+ 
+@@ -320,7 +341,7 @@ static bool wait_for_fw(struct xe_device *xe)
+ {
+ 	int retries = VSEC_LATE_BIND_RETRY;  /* wait up to 20 secs */
+ 
+-	if (xe->info.platform != XE_CRESCENTISLAND)
++	if (xe->info.platform != XE_CRESCENTISLAND || xe->pmt.survivability_mode)
+ 		return true;
+ 
+ 	while (retries--) {
+@@ -621,6 +642,10 @@ static enum xe_vsec get_platform_info(struct xe_device *xe)
+ 	     xe->info.platform == XE_CRESCENTISLAND))
+ 		return XE_VSEC_UNKNOWN;
+ 
++	if (xe_survivability_mode_is_boot_enabled(xe) &&
++	    xe->info.platform == XE_CRESCENTISLAND)
++		return XE_VSEC_CRI_SURVIVABILITY;
++
+ 	return vsec_platforms[xe->info.platform];
+ }
+ 
+@@ -742,6 +767,13 @@ void xe_vsec_init(struct xe_device *xe)
+ 		}
+ 		break;
+ 
++	case XE_VSEC_CRI_SURVIVABILITY:
++		xe->pmt.base_offset = CRI_PMT_OFFSET;
++		xe->pmt.survivability_mode = true;
++		info->priv_data = &xe_cri_pmt_cb;
++		xe->soc_remapper.set_telem_region(xe, CRI_IDX_TELEM_DISCOVERY);
++		break;
++
+ 	default:
+ 		drm_err(&xe->drm, "Unsupported platform: %u\n", platform);
+ 		return;
+-- 
+2.43.0
+

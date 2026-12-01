@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: "Michael J. Ruhl" <michael.j.ruhl@intel.com>
+Date: Mon, 23 Nov 2026 18:07:55 -0800
+Subject: [PATCH] drm/xe/vsec: VSEC requires soc-remapper
+
+Survivability mode includes xe_vsec_init().  VSEC requires
+the soc remapper to be initialized.
+
+Add the correct init to allow correct VSEC behavior.
+
+Reviewed-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+Fixes: 32eab46a6160 ("drm/xe/soc_remapper: Use SoC remapper helper from VSEC code")
+Signed-off-by: Michael J. Ruhl <michael.j.ruhl@intel.com>
+Link: https://patch.msgid.link/20261124020752.30551-24-michael.j.ruhl@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+(cherry-picked from commit 404abb4f2496e778be20a0225e638f2bcc8ad702 linux-next)
+Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
+---
+ drivers/gpu/drm/xe/xe_survivability_mode.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/drivers/gpu/drm/xe/xe_survivability_mode.c b/drivers/gpu/drm/xe/xe_survivability_mode.c
+index 91a0680e449b..10f9de4eb03b 100644
+--- a/drivers/gpu/drm/xe/xe_survivability_mode.c
++++ b/drivers/gpu/drm/xe/xe_survivability_mode.c
+@@ -21,6 +21,7 @@
+ #include "xe_nvm.h"
+ #include "xe_pcode_api.h"
+ #include "xe_printk.h"
++#include "xe_soc_remapper.h"
+ #include "xe_vsec.h"
+ #include "xe_wedge.h"
+ 
+@@ -354,6 +355,7 @@ static int enable_boot_survivability_mode(struct pci_dev *pdev)
+ 
+ 	xe_heci_gsc_init(xe);
+ 
++	xe_soc_remapper_init(xe);
+ 	xe_vsec_init(xe);
+ 
+ 	if (survivability->fdo_mode) {
+-- 
+2.43.0
+

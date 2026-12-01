@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: "Michael J. Ruhl" <michael.j.ruhl@intel.com>
-Date: Fri, 18 Sep 2026 06:18:03 -0700
-Subject: [PATCH] [TEMP] drm/xe/vsec: Update VSEC probe order
+Date: Mon, 23 Nov 2026 18:08:02 -0800
+Subject: [PATCH] drm/xe/vsec: Update VSEC probe order
 
 Both debugfs and hwmon access the PMT data area before PMT is
 initialized.
@@ -14,17 +14,18 @@ features are initialized.
 
 Reviewed-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
 Signed-off-by: Michael J. Ruhl <michael.j.ruhl@intel.com>
-(backported from https://patchwork.freedesktop.org/series/160717/#rev12)
-Signed-off-by: Rachapalli Bandi Jagadeesh <jagadeesh.rachapalli.bandi@intel.com>
+Link: https://patch.msgid.link/20261124020752.30551-31-michael.j.ruhl@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+(cherry-picked from commit 344b7ec704ee070e78a20107393d13869510964e linux-next)
+Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
 ---
  drivers/gpu/drm/xe/xe_device.c | 4 ++--
  1 file changed, 2 insertions(+), 2 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/xe_device.c b/drivers/gpu/drm/xe/xe_device.c
-index 0e5a3a8cc..8d6b91a2a 100644
 --- a/drivers/gpu/drm/xe/xe_device.c
 +++ b/drivers/gpu/drm/xe/xe_device.c
-@@ -1175,6 +1175,8 @@ int xe_device_probe(struct xe_device *xe)
+@@ -1148,6 +1148,8 @@ int xe_device_probe(struct xe_device *xe)
  	if (err)
  		goto err_unregister_display;
  
@@ -33,12 +34,16 @@ index 0e5a3a8cc..8d6b91a2a 100644
  	xe_debugfs_register(xe);
  
  	err = xe_hwmon_register(xe);
-@@ -1188,8 +1190,6 @@ int xe_device_probe(struct xe_device *xe)
+@@ -1155,10 +1157,8 @@ int xe_device_probe(struct xe_device *xe)
+ 	err = xe_i2c_probe(xe);
+ 	if (err)
+ 		goto err_unregister_display;
+ 
  	for_each_gt(gt, xe, id)
  		xe_gt_sanitize_freq(gt);
- 
--	xe_vsec_init(xe);
 -
+-	xe_vsec_init(xe);
+ 
  	err = xe_sriov_init_late(xe);
  	if (err)
  		goto err_unregister_display;

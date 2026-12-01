@@ -40,6 +40,25 @@ This format provides direct traceability to the Xe KMD Backport and OOT-backport
 
 | Release version | Source | SHA | Commit header |
 |---|---|---|---|
+| `xebr_v7.3.20_261118.16` | | | |
+| | ML v2 | [Patchwork](<https://patchwork.freedesktop.org/series/178316/#rev2>) | &#91;TEMP&#93; drm/xe/xe_ras: Add support for PCIe error component handling |
+| | linux-next | [`3f014c770`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=3f014c7702dd9d2f9b5e64b73f75af4aa2f64b01>) | drm/xe/ras: Add SIGID logging for fabric errors |
+| | linux-next | [`d9723dafc`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=d9723dafc5897ccfbc8a91aafded34c06d151792>) | drm/xe: Reject vm_ops-&gt;access on BO mappings of an unplugged device |
+| | linux-next | [`a70ba039d`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=a70ba039ded24fda8b8b1334afd15329318c247d>) | drm/xe/oa: Fence OA ioctls and mmap against device unplug and wedging |
+| | linux-next | [`69c6a9d67`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=69c6a9d678f1f12572d299e4f0c56901f187a322>) | drm/xe/oa: Free the OA buffer and the stream after the stream destroy |
+| | linux-next | [`47dc94bf4`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=47dc94bf41179e3115aea7b363635e87680b7cd2>) | drm/xe/oa: Ignore a HW tail pointer outside the OA buffer |
+| | linux-next | [`c5d40aafb`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=c5d40aafbd48cbdfdbbd4aee1d688da4b819554c>) | drm/xe/oa: Quiesce OA streams on driver unbind and PCI reset |
+| | linux-next | [`87566a325`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=87566a32564ac4f7547039d796ac90c28fbf0dc0>) | drm/xe/oa: Use the drm device address_space for the OA stream fd |
+| | linux-next | [`7b1d9ffc7`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=7b1d9ffc71a7c75ed4f8325badbb9334b12a68f1>) | drm/xe/oa: Wait for in-flight OA batches before stream HW teardown |
+| | xe-next | [`fc2a3dd1a`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/fc2a3dd1a3a2105f34e2f5c7a3e21f82fc0a0851>) | drm/xe: Expose CRI maximum memory frequency and bandwidth in sysfs |
+| | xe-next | [`eadf65adb`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/eadf65adb01024411ec848558330505457fe026c>) | drm/xe: Rename xe_vram_freq to xe_vram_config |
+| | xe-next | [`8ed2fa1d0`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/8ed2fa1d075ba20254da8caea1b978ef8959a4c3>) | drm/xe/pcode: Add MEMORY_CONFIG mailbox definitions |
+| | drm-tip | [`5c79c090f`](<https://gitlab.freedesktop.org/drm/tip/-/commit/5c79c090f4d4d392476625b3f8ba5fa2d08f9429>) | &#91;TEMP&#93; lockdep: Swap storage for pin_count and references |
+| | linux-next | [`5c79c090f`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=5c79c090f4d4d392476625b3f8ba5fa2d08f9429>) | lockdep: Swap storage for pin_count and references |
+| | linux-next | [`5c79c090f`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=5c79c090f4d4d392476625b3f8ba5fa2d08f9429>) | lockdep: Swap storage for pin_count and references |
+| | ML v1 | [Patchwork](<https://patchwork.freedesktop.org/series/179173/#rev1>) | &#91;TEMP&#93; drm/xe: Fall back to CPU copies when the tile cannot blit |
+| | linux-next | [`78dcd686d`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=78dcd686da6d0988b665291339f88ad522be911e>) | drm/xe: Centralize migration fence updates |
+| | linux-next | [`bf8dbfda7`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=bf8dbfda7968df072e703d8742d6f53d733af71e>) | drm/xe: Hold a fence reference while waiting for migration |
 | `xebr_v7.3.14_261118.16` | | | |
 | | oot-backport/main | [`09a6cc0ac`](<https://github.com/intel-gpu/xekmd-backports/commit/09a6cc0ac7f116bbfca2a6c597c7e3e0680309da>) | drm/xe: Restore PCI devres state on resume |
 | `xebr_v7.3.14_261118.15` | | | |

@@ -73,7 +73,9 @@ struct xe_migrate {
 	u64 large_page_copy_pdes;
 	/**
 	 * @fence: dma-fence representing the last migration job batch.
-	 * Protected by @job_mutex.
+	 * Updated under @job_mutex. Readers must take a reference while holding
+	 * the mutex before using the fence outside the critical section. The
+	 * stored reference is released during final teardown.
 	 */
 	struct dma_fence *fence;
 	/**
@@ -895,6 +897,13 @@ static u32 xe_migrate_ccs_copy(struct xe_migrate *m,
 	return flush_flags;
 }
 
+static void xe_migrate_fence_set(struct xe_migrate *m, struct dma_fence *fence)
+{
+	lockdep_assert_held(&m->job_mutex);
+	dma_fence_put(m->fence);
+	m->fence = dma_fence_get(fence);
+}
+
 static struct dma_fence *__xe_migrate_copy(struct xe_migrate *m,
 					   struct xe_bo *src_bo,
 					   struct xe_bo *dst_bo,
@@ -1062,8 +1071,7 @@ static struct dma_fence *__xe_migrate_copy(struct xe_migrate *m,
 		fence = dma_fence_get(&job->drm.s_fence->finished);
 		xe_sched_job_push(job);
 
-		dma_fence_put(m->fence);
-		m->fence = dma_fence_get(fence);
+		xe_migrate_fence_set(m, fence);
 
 		mutex_unlock(&m->job_mutex);
 
@@ -1490,8 +1498,7 @@ struct dma_fence *xe_migrate_vram_copy_chunk(struct xe_bo *vram_bo, u64 vram_off
 			fence = dma_fence_get(&job->drm.s_fence->finished);
 			xe_sched_job_push(job);
 
-			dma_fence_put(m->fence);
-			m->fence = dma_fence_get(fence);
+			xe_migrate_fence_set(m, fence);
 		}
 
 		xe_bb_free(bb, fence);
@@ -1727,8 +1734,7 @@ struct dma_fence *xe_migrate_clear(struct xe_migrate *m,
 		fence = dma_fence_get(&job->drm.s_fence->finished);
 		xe_sched_job_push(job);
 
-		dma_fence_put(m->fence);
-		m->fence = dma_fence_get(fence);
+		xe_migrate_fence_set(m, fence);
 
 		mutex_unlock(&m->job_mutex);
 
@@ -2107,8 +2113,16 @@ xe_migrate_update_pgtables(struct xe_migrate *m,
  */
 void xe_migrate_wait(struct xe_migrate *m)
 {
-	if (m->fence)
-		dma_fence_wait(m->fence, false);
+	struct dma_fence *fence;
+
+	scoped_guard(mutex, &m->job_mutex) {
+		fence = dma_fence_get(m->fence);
+	}
+
+	if (fence) {
+		dma_fence_wait(fence, false);
+		dma_fence_put(fence);
+	}
 }
 
 /**
@@ -2428,14 +2442,13 @@ static struct dma_fence *xe_migrate_vram(struct xe_migrate *m,
 		err = 0;
 	}
 
-	mutex_lock(&m->job_mutex);
-	xe_sched_job_arm(job);
-	fence = dma_fence_get(&job->drm.s_fence->finished);
-	xe_sched_job_push(job);
+	scoped_guard(mutex, &m->job_mutex) {
+		xe_sched_job_arm(job);
+		fence = dma_fence_get(&job->drm.s_fence->finished);
+		xe_sched_job_push(job);
 
-	dma_fence_put(m->fence);
-	m->fence = dma_fence_get(fence);
-	mutex_unlock(&m->job_mutex);
+		xe_migrate_fence_set(m, fence);
+	}
 
 	xe_bb_free(bb, fence);
 

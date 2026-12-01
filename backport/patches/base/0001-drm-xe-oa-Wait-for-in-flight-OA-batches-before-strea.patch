@@ -1,0 +1,127 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Umesh Nerlige Ramappa <umesh.nerlige.ramappa@intel.com>
+Date: Tue, 24 Nov 2026 12:11:55 -0800
+Subject: [PATCH] drm/xe/oa: Wait for in-flight OA batches before stream HW
+ teardown
+
+Config batches submitted with output syncs and context LRI batches are
+not waited for. If one is still in flight when the stream is closed, it
+can program the OA registers after they were restored.
+
+Both go to the same exec queue, so also record the LRI batch fence in
+stream->last_fence, and wait for it before the HW teardown, bounded by
+the job timeout of the exec queue. Also wait for the LRI batch that
+disables the context save/restore of the OA counters during the HW
+teardown, which covers the stream init error path as well.
+
+A config batch with an input sync that doesn't signal sits in the
+scheduler, where no TDR times it out, and still runs once the sync
+signals, possibly reprogramming the OA config of a later stream. Don't
+kill the exec queue when the wait times out to prevent that: the TDR of
+a killed kernel exec queue resets the GT and can wedge the device.
+
+Signed-off-by: Umesh Nerlige Ramappa <umesh.nerlige.ramappa@intel.com>
+Reviewed-by: Shekhar Chauhan <shekhar.chauhan@intel.com>
+Link: https://patch.msgid.link/20261124201150.405479-13-umesh.nerlige.ramappa@intel.com
+(cherry-picked from commit 7b1d9ffc71a7c75ed4f8325badbb9334b12a68f1 linux-next)
+Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
+---
+ drivers/gpu/drm/xe/xe_oa.c | 46 +++++++++++++++++++++++++++++++-------
+ 1 file changed, 38 insertions(+), 8 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_oa.c b/drivers/gpu/drm/xe/xe_oa.c
+index 186e6e411..a8e6eaaad 100644
+--- a/drivers/gpu/drm/xe/xe_oa.c
++++ b/drivers/gpu/drm/xe/xe_oa.c
+@@ -740,6 +740,12 @@ static void xe_oa_free_configs(struct xe_oa_stream *stream)
+ 	dma_fence_put(stream->last_fence);
+ }
+ 
++static void xe_oa_update_last_fence(struct xe_oa_stream *stream, struct dma_fence *fence)
++{
++	dma_fence_put(stream->last_fence);
++	stream->last_fence = dma_fence_get(fence);
++}
++
+ static int xe_oa_load_with_lri(struct xe_oa_stream *stream, struct xe_oa_reg *reg_lri, u32 count)
+ {
+ 	struct dma_fence *fence;
+@@ -760,6 +766,7 @@ static int xe_oa_load_with_lri(struct xe_oa_stream *stream, struct xe_oa_reg *re
+ 		goto free_bb;
+ 	}
+ 	xe_bb_free(bb, fence);
++	xe_oa_update_last_fence(stream, fence);
+ 	dma_fence_put(fence);
+ 
+ 	return 0;
+@@ -847,6 +854,28 @@ static u32 oag_configure_mmio_trigger(const struct xe_oa_stream *stream, bool en
+ 		return REG_MASKED_FIELD_ENABLE(OAG_OA_DEBUG_DISABLE_MMIO_TRG);
+ }
+ 
++/*
++ * Wait for the last OA batch of the stream, so that it can't program the HW after the HW
++ * teardown.
++ */
++static void xe_oa_stream_drain(struct xe_oa_stream *stream)
++{
++	struct xe_exec_queue *q = stream->exec_q ?: stream->k_exec_q;
++	long timeout;
++
++	if (!stream->last_fence || dma_fence_is_signaled(stream->last_fence))
++		return;
++
++	/*
++	 * A batch waiting for an input sync that doesn't signal isn't covered by a TDR and still
++	 * runs once the sync signals, possibly reprogramming the OA config. Don't kill the exec
++	 * queue to prevent that, the TDR of a killed kernel exec queue resets the GT.
++	 */
++	timeout = msecs_to_jiffies(q->sched_props.job_timeout_ms) + HZ;
++	if (!dma_fence_wait_timeout(stream->last_fence, false, timeout))
++		drm_err(&stream->oa->xe->drm, "Timed out waiting for OA batch\n");
++}
++
+ static void xe_oa_disable_metric_set(struct xe_oa_stream *stream)
+ {
+ 	struct xe_mmio *mmio = &stream->gt->mmio;
+@@ -863,9 +892,14 @@ static void xe_oa_disable_metric_set(struct xe_oa_stream *stream)
+ 	xe_mmio_write32(mmio, __oa_regs(stream)->oa_debug,
+ 			oag_configure_mmio_trigger(stream, false));
+ 
+-	/* disable the context save/restore or OAR counters */
+-	if (stream->exec_q)
++	/*
++	 * disable the context save/restore or OAR counters, and wait for that batch like for
++	 * the ones before it
++	 */
++	if (stream->exec_q) {
+ 		xe_oa_configure_oa_context(stream, false);
++		xe_oa_stream_drain(stream);
++	}
+ 
+ 	/* Make sure we disable noa to save power. */
+ 	if (GT_VER(stream->gt) < 35)
+@@ -895,6 +929,8 @@ static void xe_oa_stream_destroy(struct xe_oa_stream *stream)
+ 
+ 	mutex_destroy(&stream->stream_lock);
+ 
++	xe_oa_stream_drain(stream);
++
+ 	if (stream->sample)
+ 		xe_reg_dewhitelist_oa_regs(stream->gt);
+ 
+@@ -1001,12 +1037,6 @@ xe_oa_alloc_config_buffer(struct xe_oa_stream *stream, struct xe_oa_config *oa_c
+ 	return oa_bo;
+ }
+ 
+-static void xe_oa_update_last_fence(struct xe_oa_stream *stream, struct dma_fence *fence)
+-{
+-	dma_fence_put(stream->last_fence);
+-	stream->last_fence = dma_fence_get(fence);
+-}
+-
+ static void xe_oa_fence_work_fn(struct work_struct *w)
+ {
+ 	struct xe_oa_fence *ofence = container_of(w, typeof(*ofence), work.work);
+-- 
+2.43.0
+

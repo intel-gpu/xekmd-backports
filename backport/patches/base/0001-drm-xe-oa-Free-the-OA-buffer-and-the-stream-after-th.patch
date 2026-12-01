@@ -1,0 +1,82 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Umesh Nerlige Ramappa <umesh.nerlige.ramappa@intel.com>
+Date: Tue, 24 Nov 2026 12:11:57 -0800
+Subject: [PATCH] drm/xe/oa: Free the OA buffer and the stream after the stream
+ destroy
+
+Free the OA buffer, destroy stream_lock and free the stream struct in
+the callers, xe_oa_release() and the stream open error path, after
+xe_oa_stream_destroy() and xe_oa_destroy_locked() have released the
+rest of the stream.
+
+This lets a following patch release the stream resources when the
+device goes away, while keeping the stream struct and the OA buffer,
+which an mmap may still reference, until the stream fd is released.
+
+The OA buffer is still freed with a runtime PM reference held, by
+xe_oa_release() or by the ioctl in the stream open error path, so that
+unpinning it can't race with the pinned BO eviction of a D3cold runtime
+suspend.
+
+Signed-off-by: Umesh Nerlige Ramappa <umesh.nerlige.ramappa@intel.com>
+Reviewed-by: Shekhar Chauhan <shekhar.chauhan@intel.com>
+Link: https://patch.msgid.link/20261124201150.405479-15-umesh.nerlige.ramappa@intel.com
+(cherry-picked from commit 69c6a9d678f1f12572d299e4f0c56901f187a322 linux-next)
+Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
+---
+ drivers/gpu/drm/xe/xe_oa.c | 11 ++++++-----
+ 1 file changed, 6 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_oa.c b/drivers/gpu/drm/xe/xe_oa.c
+index 11cc25b3f..1eabf15ad 100644
+--- a/drivers/gpu/drm/xe/xe_oa.c
++++ b/drivers/gpu/drm/xe/xe_oa.c
+@@ -929,8 +929,6 @@ static void xe_oa_stream_destroy(struct xe_oa_stream *stream)
+ 
+ 	WRITE_ONCE(u->exclusive_stream, NULL);
+ 
+-	mutex_destroy(&stream->stream_lock);
+-
+ 	xe_oa_stream_drain(stream);
+ 
+ 	if (stream->sample)
+@@ -939,8 +937,6 @@ static void xe_oa_stream_destroy(struct xe_oa_stream *stream)
+ 	xe_oa_disable_metric_set(stream);
+ 	xe_exec_queue_put(stream->k_exec_q);
+ 
+-	xe_oa_free_oa_buffer(stream);
+-
+ 	xe_force_wake_put(gt_to_fw(gt), stream->fw_ref);
+ 	xe_pm_runtime_put(stream->oa->xe);
+ 
+@@ -1769,7 +1765,6 @@ static void xe_oa_destroy_locked(struct xe_oa_stream *stream)
+ 		xe_exec_queue_put(stream->exec_q);
+ 
+ 	drm_syncobj_put(stream->ufence_syncobj);
+-	kfree(stream);
+ }
+ 
+ static int xe_oa_release(struct inode *inode, struct file *file)
+@@ -1781,6 +1776,10 @@ static int xe_oa_release(struct inode *inode, struct file *file)
+ 	mutex_lock(&gt->oa.gt_lock);
+ 	xe_oa_destroy_locked(stream);
+ 	mutex_unlock(&gt->oa.gt_lock);
++
++	xe_oa_free_oa_buffer(stream);
++	mutex_destroy(&stream->stream_lock);
++	kfree(stream);
+ 	xe_pm_runtime_put(gt_to_xe(gt));
+ 
+ 	/* Release the reference the OA stream kept on the driver */
+@@ -2051,6 +2050,8 @@ static int xe_oa_stream_open_ioctl_locked(struct xe_oa *oa,
+ 		xe_oa_disable_locked(stream);
+ err_destroy:
+ 	xe_oa_stream_destroy(stream);
++	xe_oa_free_oa_buffer(stream);
++	mutex_destroy(&stream->stream_lock);
+ err_free:
+ 	kfree(stream);
+ err_syncobj:
+-- 
+2.43.0
+

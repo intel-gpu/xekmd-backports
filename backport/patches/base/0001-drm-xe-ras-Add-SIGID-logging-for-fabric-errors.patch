@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Riana Tauro <riana.tauro@intel.com>
+Date: Thu, 26 Nov 2026 15:23:57 +0530
+Subject: [PATCH] drm/xe/ras: Add SIGID logging for fabric errors
+
+Fabric errors reported by the system controller fall through to the
+default case without being logged and without generating a CPER
+record.
+
+Add SIGID logging for fabric errors, which also generates a CPER
+record.
+
+Signed-off-by: Riana Tauro <riana.tauro@intel.com>
+Reviewed-by: Badal Nilawar <badal.nilawar@intel.com>
+Reviewed-by: Mallesh Koujalagi <mallesh.koujalagi@intel.com>
+Link: https://patch.msgid.link/20261126095356.2153941-2-riana.tauro@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+(cherry-picked from commit 3f014c7702dd9d2f9b5e64b73f75af4aa2f64b01 linux-next)
+Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
+---
+ drivers/gpu/drm/xe/xe_ras.c | 5 +++++
+ 1 file changed, 5 insertions(+)
+
+diff --git a/drivers/gpu/drm/xe/xe_ras.c b/drivers/gpu/drm/xe/xe_ras.c
+index 9b04be3405ca..87e721a7fd74 100644
+--- a/drivers/gpu/drm/xe/xe_ras.c
++++ b/drivers/gpu/drm/xe/xe_ras.c
+@@ -888,6 +888,11 @@ enum xe_ras_recovery_action xe_ras_process_errors(struct xe_device *xe)
+ 			case XE_RAS_COMP_DEVICE_MEMORY:
+ 				action = handle_device_memory_errors(xe, arr);
+ 				break;
++			case XE_RAS_COMP_FABRIC:
++				xe_log_comp(xe, ras_sev_to_cper_sev(severity), FABRIC,
++					    &arr->counter, sizeof(arr->counter),
++					    "error detected\n");
++				fallthrough;
+ 			default:
+ 				/* For any other component, reset */
+ 				action = XE_RAS_RECOVERY_ACTION_RESET;
+-- 
+2.43.0
+

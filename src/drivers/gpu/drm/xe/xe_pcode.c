@@ -380,6 +380,7 @@ int xe_get_pcode_version(struct xe_device *xe, struct xe_pcode_version *version)
 		xe_warn(xe, "PMT device is not available: %d\n", ret);
 		return ret;
 	}
+
 	ret = xe_pmt_telem_read(xe->drm.dev, guid,
 				(u64 *)version, PUNIT_VERSION_OFFSET, sizeof(*version));
 	if (ret != sizeof(*version)) {

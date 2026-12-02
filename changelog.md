@@ -40,6 +40,47 @@ This format provides direct traceability to the Xe KMD Backport and OOT-backport
 
 | Release version | Source | SHA | Commit header |
 |---|---|---|---|
+| `xebr_v7.3.21_261118.16` | | | |
+| | ML v1 | [Patchwork](<https://patchwork.freedesktop.org/patch/770047/?series=178774&rev=1>) | &#91;TEMP&#93; drm/xe/ras: Add RAS config command to downgrade AER uncorrectable internal error |
+| | ML v2 | [Patchwork](<https://patchwork.freedesktop.org/patch/768550/?series=176683&rev=2>) | &#91;TEMP&#93; platform/x86/intel/pmt: Notify userspace when crashlogs complete |
+| | linux-next | [`3678e39c6`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=3678e39c6aaeb9aa380c7357b24f7d55955543f8>) | platform/x86/intel/vsec: Fix inverted walk_header() test in get_features() |
+| | ML v12 | [Patchwork](<https://patchwork.freedesktop.org/series/160717/#rev12>) | &#91;TEMP&#93; drm/xe/vsec: Add DOC text for VSEC |
+| | ML v12 | [Patchwork](<https://patchwork.freedesktop.org/series/160717/#rev12>) | &#91;TEMP&#93; drm/xe/vsec: Add PMT GUID internal access |
+| | ML v12 | [Patchwork](<https://patchwork.freedesktop.org/series/160717/#rev12>) | &#91;TEMP&#93; drm/xe/vsec: Add base_offset to allow for more flexibilty |
+| | ML v12 | [Patchwork](<https://patchwork.freedesktop.org/series/160717/#rev12>) | &#91;TEMP&#93; drm/xe/vsec: Correct locking order |
+| | ML v12 | [Patchwork](<https://patchwork.freedesktop.org/series/160717/#rev12>) | &#91;TEMP&#93; drm/xe/vsec: Crescent Island PMT callbacks |
+| | ML v12 | [Patchwork](<https://patchwork.freedesktop.org/series/160717/#rev12>) | &#91;TEMP&#93; drm/xe/vsec: Crescent Island PMT decode |
+| | ML v12 | [Patchwork](<https://patchwork.freedesktop.org/series/160717/#rev12>) | &#91;TEMP&#93; drm/xe/vsec: Do not register BMG PMT for VF |
+| | ML v12 | [Patchwork](<https://patchwork.freedesktop.org/series/160717/#rev12>) | &#91;TEMP&#93; drm/xe/vsec: Refactor BattleMage PMT defines |
+| | ML v12 | [Patchwork](<https://patchwork.freedesktop.org/series/160717/#rev12>) | &#91;TEMP&#93; drm/xe/vsec: Refactor platform check |
+| | ML v12 | [Patchwork](<https://patchwork.freedesktop.org/series/160717/#rev12>) | &#91;TEMP&#93; drm/xe/vsec: Support Crescent Island PMT |
+| | ML v12 | [Patchwork](<https://patchwork.freedesktop.org/series/160717/#rev12>) | &#91;TEMP&#93; drm/xe/vsec: Support late bind fw information |
+| | ML v12 | [Patchwork](<https://patchwork.freedesktop.org/series/160717/#rev12>) | &#91;TEMP&#93; drm/xe/vsec: Support possible hotplug exit |
+| | ML v14 | [Patchwork](<https://patchwork.freedesktop.org/patch/760018/?series=160717&rev=14>) | &#91;TEMP&#93; drm/xe/vsec: Support survivability mode for CRI |
+| | ML v12 | [Patchwork](<https://patchwork.freedesktop.org/series/160717/#rev12>) | &#91;TEMP&#93; drm/xe/vsec: Update PMT internal access |
+| | ML v12 | [Patchwork](<https://patchwork.freedesktop.org/series/160717/#rev12>) | &#91;TEMP&#93; drm/xe/vsec: Update VSEC probe order |
+| | ML v12 | [Patchwork](<https://patchwork.freedesktop.org/series/160717/#rev12>) | &#91;TEMP&#93; drm/xe/vsec: Use correct pm state get |
+| | linux-next | [`ade3215b4`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=ade3215b49f3e4a9c86377657ee096db25af0c4e>) | drm/xe/vsec: Add DOC text for VSEC |
+| | linux-next | [`3eda5b596`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=3eda5b5965cf4cbdc335f1066d2d4cd6e7cd714c>) | drm/xe/vsec: Add PMT GUID internal access |
+| | linux-next | [`138ac0dff`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=138ac0dffd6f03e0ca8dbf4405fa6695eb5a5b44>) | drm/xe/vsec: Add base_offset to allow for more flexibilty |
+| | linux-next | [`84f3e5a56`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=84f3e5a56111dd72139fc8ba8990dee935763c6b>) | drm/xe/vsec: Correct locking order |
+| | linux-next | [`b545ef5c7`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=b545ef5c759de565a8c3714f67f57f2907ddc4cf>) | drm/xe/vsec: Crescent Island PMT callbacks |
+| | linux-next | [`118fb7068`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=118fb70683b363dd4cbe38b4efcd65ff5f33514f>) | drm/xe/vsec: Crescent Island PMT decode |
+| | linux-next | [`96bda3901`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=96bda3901ad2490e04dc75562c769b673e148167>) | drm/xe/vsec: Do not register BMG PMT for VF |
+| | linux-next | [`798aa88fd`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=798aa88fdaa6eaecb680620bad20f1101a136089>) | drm/xe/vsec: Refactor BattleMage PMT defines |
+| | linux-next | [`8b32e2128`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=8b32e21280b6969f9c74adc8c534702928160b0c>) | drm/xe/vsec: Refactor platform check |
+| | linux-next | [`669136cf4`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=669136cf49d1a34c818e1250fc590358e8c851ea>) | drm/xe/vsec: Support Crescent Island PMT |
+| | linux-next | [`3b4cc31db`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=3b4cc31db44076f065c3bd613f338c2de7d5bbc5>) | drm/xe/vsec: Support late bind fw information |
+| | linux-next | [`4ad1d2fe1`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=4ad1d2fe17e85552eeab74de4dca00dae0ea9e1d>) | drm/xe/vsec: Support possible hotplug exit |
+| | linux-next | [`9d92bbc2a`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=9d92bbc2a3fe2ccc0c33f29e0acbca2b71f61261>) | drm/xe/vsec: Support survivability mode for CRI |
+| | linux-next | [`13259c11e`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=13259c11e7f6d2aba5589acb0d1a183fd58ec752>) | drm/xe/vsec: Update PMT internal access |
+| | linux-next | [`344b7ec70`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=344b7ec704ee070e78a20107393d13869510964e>) | drm/xe/vsec: Update VSEC probe order |
+| | linux-next | [`70471b4d3`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=70471b4d3603eb48a051f09bab5651d52a19b5ce>) | drm/xe/vsec: Use correct pm state get |
+| | linux-next | [`404abb4f2`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=404abb4f2496e778be20a0225e638f2bcc8ad702>) | drm/xe/vsec: VSEC requires soc-remapper |
+| | linux-next | [`ce0567d21`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=ce0567d217b1ed6d9d56bb1689024971aea6d5e6>) | platform/x86/intel/pmt: Introduce a callback for discovery data |
+| | linux-next | [`9202f1ae4`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=9202f1ae4590c5c01549f3a6e6defbdb228ca913>) | platform/x86/intel/pmt: Use the pre-populated header info for crashlog |
+| | eudebug-v3-xe3p-prelim | `fe3e11b06` | drm/xe/eudebug: Dynamically toggle debugger functionality |
+| | eudebug-v3-xe3p-prelim | `46bc414db` | drm/xe/eudebug: Introduce per device attention scan worker |
 | `xebr_v7.3.20_261118.16` | | | |
 | | ML v2 | [Patchwork](<https://patchwork.freedesktop.org/series/178316/#rev2>) | &#91;TEMP&#93; drm/xe/xe_ras: Add support for PCIe error component handling |
 | | linux-next | [`3f014c770`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=3f014c7702dd9d2f9b5e64b73f75af4aa2f64b01>) | drm/xe/ras: Add SIGID logging for fabric errors |

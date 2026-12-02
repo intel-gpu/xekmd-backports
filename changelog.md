@@ -40,6 +40,11 @@ This format provides direct traceability to the Xe KMD Backport and OOT-backport
 
 | Release version | Source | SHA | Commit header |
 |---|---|---|---|
+| `xebr_v7.3.21_261118.18` | | | |
+| | oot-backport/main | [`b5490ca5c`](<https://github.com/intel-gpu/xekmd-backports/commit/b5490ca5c70a164340de8acdf0b0517d1f6cd1a0>) | backport-include/linux: Avoid guard lock macro redefinition |
+| | oot-backport/main | [`3247a3c80`](<https://github.com/intel-gpu/xekmd-backports/commit/3247a3c80fe5dd1704f974441f68f6ddb3d2fe9c>) | backport-include/linux: Include linux/err.h in cleanup.h |
+| | oot-backport/main | [`ec0c2bf4d`](<https://github.com/intel-gpu/xekmd-backports/commit/ec0c2bf4dad66402aa929a495bacc755b5bec188>) | autotools/m4: Initialize dma_fence struct |
+| | oot-backport/main | [`508bc9a7b`](<https://github.com/intel-gpu/xekmd-backports/commit/508bc9a7b7d00ffa69a435acd31f9e6de6d99f0b>) | backport-include/perf_event.h: Allow privileged OA access on older kernels |
 | `xebr_v7.3.21_261118.16` | | | |
 | | ML v1 | [Patchwork](<https://patchwork.freedesktop.org/patch/770047/?series=178774&rev=1>) | &#91;TEMP&#93; drm/xe/ras: Add RAS config command to downgrade AER uncorrectable internal error |
 | | ML v2 | [Patchwork](<https://patchwork.freedesktop.org/patch/768550/?series=176683&rev=2>) | &#91;TEMP&#93; platform/x86/intel/pmt: Notify userspace when crashlogs complete |

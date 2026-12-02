@@ -1366,15 +1366,13 @@ int xe_device_probe(struct xe_device *xe)
 	if (err)
 		goto err_unregister_display;
 
-	err = xe_vsec_init(xe);
-	if (err)
-		goto err_unregister_display;
+	xe_vsec_init(xe);
 
 	xe_debugfs_register(xe);
 
 	err = xe_hwmon_register(xe);
 	if (err)
-		goto err_unregister_display;
+		goto err_unregister_vsec;
 
 	err = xe_i2c_probe(xe);
 	if (err)
@@ -1395,6 +1393,8 @@ int xe_device_probe(struct xe_device *xe)
 
 	return 0;
 
+err_unregister_vsec:
+	xe_vsec_remove(xe);
 err_unregister_display:
 	xe_display_unregister(xe);
 	drm_dev_unregister(&xe->drm);
@@ -1404,6 +1404,7 @@ err_unregister_display:
 
 void xe_device_remove(struct xe_device *xe)
 {
+	xe_vsec_remove(xe);
 	xe_display_unregister(xe);
 
 	drm_dev_unplug(&xe->drm);

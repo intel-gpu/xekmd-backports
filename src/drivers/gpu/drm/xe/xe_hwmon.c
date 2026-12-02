@@ -608,7 +608,7 @@ xe_hwmon_energy_get(struct xe_hwmon *hwmon, int channel, long *energy)
 		if (ret) {
 			drm_warn(&hwmon->xe->drm, "PMT device is not available: %d\n", ret);
 			*energy = 0;
-			return 0;
+			return ret;
 		}
 		ret = xe_pmt_telem_read(hwmon->xe->drm.dev, guid,
 					&pmt_val, BMG_ENERGY_STATUS_PMT_OFFSET,	sizeof(pmt_val));

@@ -5,6 +5,7 @@
 #include <linux/cleanup.h>
 #include <linux/delay.h>
 #include <linux/errno.h>
+#include <linux/log2.h>
 #include <linux/intel_vsec.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
@@ -19,6 +20,7 @@
 #include "xe_mmio.h"
 #include "xe_platform_types.h"
 #include "xe_pm.h"
+#include "xe_survivability_mode.h"
 #include "xe_sysctrl.h"
 #include "xe_vsec.h"
 
@@ -330,16 +332,16 @@ static void cri_late_bind_probe_work(struct work_struct *work)
 		return;
 	}
 
-	if (!schedule_delayed_work(&xe->pmt.work, msecs_to_jiffies(VSEC_LATE_BIND_DELAY_MSEC)))
+	if (!queue_delayed_work(system_freezable_wq, &xe->pmt.work,
+				msecs_to_jiffies(VSEC_LATE_BIND_DELAY_MSEC)))
 		xe_pm_runtime_put(xe);
 }
 
 static bool wait_for_fw(struct xe_device *xe)
 {
-	struct xe_survivability *survivability = &xe->survivability;
 	int retries = VSEC_LATE_BIND_RETRY;  /* wait up to 20 secs */
 
-	if (xe->info.platform != XE_CRESCENTISLAND || survivability->mode)
+	if (xe->info.platform != XE_CRESCENTISLAND || xe->pmt.survivability_mode)
 		return true;
 
 	while (retries--) {
@@ -347,6 +349,10 @@ static bool wait_for_fw(struct xe_device *xe)
 			return true;
 
 		msleep(VSEC_LATE_BIND_DELAY_MSEC);
+		if (signal_pending(current)) {
+			drm_warn(&xe->drm, "Late Binding interrupted\n");
+			return false;
+		}
 	}
 
 	drm_warn(&xe->drm, "Late Binding failed to complete\n");
@@ -422,10 +428,15 @@ int xe_pmt_telem_read(struct device *dev, u32 guid, u64 *data, loff_t user_offse
 	}
 
 	scoped_guard(mutex, &xe->pmt.lock) {
+		u32 device_id = FIELD_GET(GUID_DEVICE_ID, guid);
+
 		/* set SoC re-mapper index register based on GUID memory region */
 		xe->soc_remapper.set_telem_region(xe, mem_region);
 
 		memcpy_fromio(data, telem_addr, count);
+
+		if (device_id == CRI_DEVICE_ID)
+			xe->soc_remapper.set_telem_region(xe, CRI_IDX_TELEM_DISCOVERY);
 	}
 
 runtime_exit:
@@ -435,6 +446,79 @@ dev_exit:
 	drm_dev_exit(idx);
 
 	return ret == 0 ? count : ret;
+}
+
+/**
+ * xe_pmt_discovery_read - Given a device and an index, read discovery data into a buffer
+ * @dev: valid Xe device
+ * @cap_id: PMT type
+ * @element: element to access
+ * @disc_data: buffer for discovery data
+ *
+ * This is a callback API.  I.e this can be accessed external to the XE driver
+ * (PMT driver scope).  Because of this, DRM hotplug needs to be verified
+ * (drm_dev_enter()).
+ *
+ * Runtime is required to be active.  Calling this out of that scope is not a
+ * correct use case (probe, late-bind probe).
+ *
+ * Return:
+ * * -ENODEV device is not available (hotplug)
+ * * -EINVAL for unsupported device or PMT feature
+ * * -ENODATA incorrect power state
+ * * 0 on success
+ */
+static int xe_pmt_discovery_read(struct device *dev, unsigned long cap_id, u32 element,
+				 u32 *disc_data)
+{
+	struct xe_device *xe = kdev_to_xe_device(dev);
+	void __iomem *disc_addr = xe->mmio.regs;
+	struct intel_vsec_header *headers;
+	int ret = 0;
+	u32 offset;
+	int idx;
+
+	if (!drm_dev_enter(&xe->drm, &idx))
+		return -ENODEV;
+
+	if (xe->info.platform != XE_CRESCENTISLAND) {
+		ret = -EINVAL;
+		goto dev_exit;
+	}
+
+	if (!xe_pm_runtime_get_if_active(xe)) {
+		ret = -ENODATA;
+		goto dev_exit;
+	}
+
+	switch (cap_id) {
+	case ilog2(VSEC_CAP_TELEMETRY):
+		headers = &cri_telemetry;
+		break;
+
+	case ilog2(VSEC_CAP_CRASHLOG):
+		headers = &cri_crashlog;
+		break;
+
+	default:
+		ret = -EINVAL;
+		goto runtime_exit;
+	}
+
+	offset = element * (headers->entry_size * sizeof(u32));
+	disc_addr += headers->offset + offset;
+
+	scoped_guard(mutex, &xe->pmt.lock) {
+		xe->soc_remapper.set_telem_region(xe, CRI_IDX_TELEM_DISCOVERY);
+		memcpy_fromio(disc_data, disc_addr, PMT_DISC_DWORDS * sizeof(u32));
+	}
+
+runtime_exit:
+	xe_pm_runtime_put(xe);
+dev_exit:
+	drm_dev_exit(idx);
+
+	return ret;
 }
 
 /**
@@ -462,14 +546,12 @@ static int xe_pmt_read_reg(struct device *dev, u32 guid, u32 *reg, u32 offset)
 	u32 inst;
 	int idx;
 
+	if (FIELD_GET(GUID_DEVICE_ID, guid) != CRI_DEVICE_ID ||
+	    FIELD_GET(GUID_CAP_TYPE, guid) != CRASHLOG)
+		return -EINVAL;
+
 	if (!drm_dev_enter(&xe->drm, &idx))
 		return -ENODEV;
-
-	if (FIELD_GET(GUID_DEVICE_ID, guid) != CRI_DEVICE_ID ||
-	    FIELD_GET(GUID_CAP_TYPE, guid) != CRASHLOG) {
-		ret = -EINVAL;
-		goto dev_exit;
-	}
 
 	inst = FIELD_GET(GUID_RECORD_ID, guid) == PUNIT ?
 		CRI_CRASHLOG_PUNIT_DISC_OFFSET : CRI_CRASHLOG_OOBMSM_DISC_OFFSET;
@@ -490,7 +572,6 @@ static int xe_pmt_read_reg(struct device *dev, u32 guid, u32 *reg, u32 offset)
 runtime_exit:
 	xe_pm_runtime_put(xe);
 
-dev_exit:
 	drm_dev_exit(idx);
 
 	return ret;
@@ -504,14 +585,12 @@ static int xe_pmt_write_reg(struct device *dev, u32 guid, u32 reg, u32 offset)
 	u32 inst;
 	int idx;
 
+	if (FIELD_GET(GUID_DEVICE_ID, guid) != CRI_DEVICE_ID ||
+	    FIELD_GET(GUID_CAP_TYPE, guid) != CRASHLOG)
+		return -EINVAL;
+
 	if (!drm_dev_enter(&xe->drm, &idx))
 		return -ENODEV;
-
-	if (FIELD_GET(GUID_DEVICE_ID, guid) != CRI_DEVICE_ID ||
-	    FIELD_GET(GUID_CAP_TYPE, guid) != CRASHLOG) {
-		ret = -EINVAL;
-		goto dev_exit;
-	}
 
 	inst = FIELD_GET(GUID_RECORD_ID, guid) == PUNIT ?
 		CRI_CRASHLOG_PUNIT_DISC_OFFSET : CRI_CRASHLOG_OOBMSM_DISC_OFFSET;
@@ -532,7 +611,6 @@ static int xe_pmt_write_reg(struct device *dev, u32 guid, u32 reg, u32 offset)
 runtime_exit:
 	xe_pm_runtime_put(xe);
 
-dev_exit:
 	drm_dev_exit(idx);
 
 	return ret;
@@ -544,6 +622,7 @@ static struct pmt_callbacks xe_bmg_pmt_cb = {
 
 static struct pmt_callbacks xe_cri_pmt_cb = {
 	.read_telem = xe_pmt_telem_read,
+	.read_discovery = xe_pmt_discovery_read,
 	.read_reg = xe_pmt_read_reg,
 	.write_reg = xe_pmt_write_reg,
 };
@@ -555,8 +634,6 @@ static const int vsec_platforms[] = {
 
 static enum xe_vsec get_platform_info(struct xe_device *xe)
 {
-	struct xe_survivability *survivability = &xe->survivability;
-
 	if (xe->info.platform > XE_CRESCENTISLAND)
 		return XE_VSEC_UNKNOWN;
 
@@ -565,7 +642,8 @@ static enum xe_vsec get_platform_info(struct xe_device *xe)
 	     xe->info.platform == XE_CRESCENTISLAND))
 		return XE_VSEC_UNKNOWN;
 
-	if (survivability->mode && xe->info.platform == XE_CRESCENTISLAND)
+	if (xe_survivability_mode_is_boot_enabled(xe) &&
+	    xe->info.platform == XE_CRESCENTISLAND)
 		return XE_VSEC_CRI_SURVIVABILITY;
 
 	return vsec_platforms[xe->info.platform];
@@ -585,33 +663,27 @@ static void cri_late_bind_probe(struct xe_device *xe)
 	if (!info->headers)
 		return;
 
-	guard(mutex)(&xe->pmt.lock);
-
 	info->priv_data = &xe_cri_pmt_cb;
-	xe->soc_remapper.set_telem_region(xe, CRI_IDX_TELEM_DISCOVERY);
 
 	intel_vsec_register(dev, info);
 }
 
-static void vsec_disable_late_bind_work(void *arg)
-{
-	struct xe_device *xe = arg;
-
-	/*
-	 * If the queued work is canceled, the runtime reference needs to be
-	 * released here.
-	 */
-	if (disable_delayed_work_sync(&xe->pmt.work))
-		xe_pm_runtime_put(xe);
-}
-
+/**
+ * xe_vsec_get_guid - Get and cache the PUNIT guid value
+ * @xe: valid xe device
+ * @guid: returned guid
+ *
+ * Return:
+ * * -ENODATA device is not active
+ * * -EINVAL unsupported platform
+ * * 0 success
+ */
 int xe_vsec_get_guid(struct xe_device *xe, u32 *guid)
 {
 	struct xe_mmio *mmio = xe_root_tile_mmio(xe);
 	int ret = 0;
 
-	if (IS_SRIOV_VF(xe))
-		return -EINVAL;
+	xe_assert(xe, !IS_SRIOV_VF(xe));
 
 	if (!xe_pm_runtime_get_if_active(xe))
 		return -ENODATA;
@@ -637,12 +709,16 @@ int xe_vsec_get_guid(struct xe_device *xe, u32 *guid)
 		*guid = 0;
 		drm_err(&xe->drm, "Unsupported platform: %u\n", xe->info.platform);
 		ret = -EINVAL;
-		break;
+		goto unlock;
 	}
 
 	/* the GUID is static, read once and cache for all requests */
-	if (*guid)
+	if (*guid) {
 		xe->pmt.punit_guid_cache = *guid;
+	} else {
+		drm_err(&xe->drm, "Invalid GUID: 0x%x\n", *guid);
+		ret = -EINVAL;
+	}
 
 unlock:
 	mutex_unlock(&xe->pmt.lock);
@@ -656,7 +732,7 @@ unlock:
  * interface
  * @xe: valid xe instance
  */
-int xe_vsec_init(struct xe_device *xe)
+void xe_vsec_init(struct xe_device *xe)
 {
 	struct intel_vsec_platform_info *info;
 	struct device *dev = xe->drm.dev;
@@ -664,11 +740,11 @@ int xe_vsec_init(struct xe_device *xe)
 
 	platform = get_platform_info(xe);
 	if (platform == XE_VSEC_UNKNOWN)
-		return 0;
+		return;
 
 	info = &xe_vsec_info[platform];
 	if (!info->headers)
-		return 0;
+		return;
 
 	switch (platform) {
 	case XE_VSEC_BMG:
@@ -678,43 +754,44 @@ int xe_vsec_init(struct xe_device *xe)
 
 	case XE_VSEC_CRI:
 		xe->pmt.base_offset = CRI_PMT_OFFSET;
+		info->priv_data = &xe_cri_pmt_cb;
 
 		xe->pmt.retry_count = 0;
 		INIT_DELAYED_WORK(&xe->pmt.work, cri_late_bind_probe_work);
 
-		xe_pm_runtime_get_noresume(xe);
 		if (!xe_sysctrl_is_oobmsm_fw_ready(xe)) {
-			schedule_delayed_work(&xe->pmt.work,
-					      msecs_to_jiffies(VSEC_LATE_BIND_DELAY_MSEC));
-			return devm_add_action_or_reset(xe->drm.dev,
-							vsec_disable_late_bind_work,
-							xe);
+			xe_pm_runtime_get_noresume(xe);
+			queue_delayed_work(system_freezable_wq, &xe->pmt.work,
+					   msecs_to_jiffies(VSEC_LATE_BIND_DELAY_MSEC));
+			return;
 		}
-
-		info->priv_data = &xe_cri_pmt_cb;
-		xe->soc_remapper.set_telem_region(xe, CRI_IDX_TELEM_DISCOVERY);
 		break;
 
 	case XE_VSEC_CRI_SURVIVABILITY:
 		xe->pmt.base_offset = CRI_PMT_OFFSET;
+		xe->pmt.survivability_mode = true;
 		info->priv_data = &xe_cri_pmt_cb;
 		xe->soc_remapper.set_telem_region(xe, CRI_IDX_TELEM_DISCOVERY);
 		break;
 
 	default:
 		drm_err(&xe->drm, "Unsupported platform: %u\n", platform);
-		return 0;
+		return;
 	}
 
-	/*
-	 * Register a VSEC. Cleanup is handled using device managed
-	 * resources.
-	 */
 	intel_vsec_register(dev, info);
+}
 
-	if (platform == XE_VSEC_CRI)
+/**
+ * xe_vsec_remove - cleanup any outstanding resources
+ * @xe: valid xe instance
+ */
+void xe_vsec_remove(struct xe_device *xe)
+{
+	/* Cleanup on Crescent Isle */
+	if (xe->info.platform == XE_CRESCENTISLAND &&
+	    xe->pmt.base_offset == CRI_PMT_OFFSET &&
+	    disable_delayed_work_sync(&xe->pmt.work))
 		xe_pm_runtime_put(xe);
-
-	return 0;
 }
 MODULE_IMPORT_NS("INTEL_VSEC");

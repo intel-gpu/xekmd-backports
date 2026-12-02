@@ -1,0 +1,88 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?Ilpo=20J=C3=A4rvinen?= <ilpo.jarvinen@linux.intel.com>
+Date: Fri, 19 Dec 2025 19:40:16 +0200
+Subject: PCI: Stop over-estimating bridge window size
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+New way to calculate the bridge window head alignment produces tight-fit,
+that is, it does not leave any gaps between the resources.  Similarly,
+relaxed tail alignment does not leave extra tail room.
+
+Start to use bridge window calculation that does not over-estimate the size
+of the required window.
+
+pbus_upstream_space_available() can be removed.
+
+Signed-off-by: Ilpo Järvinen <ilpo.jarvinen@linux.intel.com>
+Signed-off-by: Bjorn Helgaas <bhelgaas@google.com>
+Tested-by: Malte Schröder <malte+lkml@tnxip.de>
+Link: https://patch.msgid.link/20251219174036.16738-4-ilpo.jarvinen@linux.intel.com
+(backported from commit 3958bf16e2fe1b1c95467e58694102122c951a31 linux-stable)
+Signed-off-by: Varun Gupta <varun.gupta@intel.com>
+---
+ drivers/pci/setup-bus.c | 22 ++++++++--------------
+ 1 file changed, 8 insertions(+), 14 deletions(-)
+
+diff --git a/drivers/pci/setup-bus.c b/drivers/pci/setup-bus.c
+index 5846886d1b1c..aeca7558585d 100644
+--- a/drivers/pci/setup-bus.c
++++ b/drivers/pci/setup-bus.c
+@@ -1028,9 +1028,8 @@ static int pbus_size_mem(struct pci_bus *bus, unsigned long mask,
+ 			 struct list_head *realloc_head)
+ {
+ 	struct pci_dev *dev;
+-	resource_size_t min_align, align, size, size0, size1;
++	resource_size_t min_align, win_align, align, size, size0, size1;
+ 	resource_size_t aligns[24]; /* Alignments from 1MB to 8TB */
+-	resource_size_t aligns2[24]; /* Alignments from 1MB to 8TB */
+ 	int order, max_order;
+ 	struct resource *b_res = find_bus_resource_of_type(bus,
+ 					mask | IORESOURCE_PREFETCH, type);
+@@ -1046,7 +1045,6 @@ static int pbus_size_mem(struct pci_bus *bus, unsigned long mask,
+ 		return 0;
+ 
+ 	memset(aligns, 0, sizeof(aligns));
+-	memset(aligns2, 0, sizeof(aligns2));
+ 	max_order = 0;
+ 	size = 0;
+ 
+@@ -1091,13 +1089,8 @@ static int pbus_size_mem(struct pci_bus *bus, unsigned long mask,
+ 				continue;
+ 			}
+ 			size += max(r_size, align);
+-			/*
+-			 * Exclude ranges with size > align from calculation of
+-			 * the alignment.
+-			 */
+-			if (r_size <= align)
+-				aligns[order] += align;
+-			aligns2[order] += align;
++
++			aligns[order] += align;
+ 			if (order > max_order)
+ 				max_order = order;
+ 
+@@ -1109,13 +1102,14 @@ static int pbus_size_mem(struct pci_bus *bus, unsigned long mask,
+ 		}
+ 	}
+ 
+-	min_align = calculate_head_align(aligns2, max_order);
+-	min_align = max(min_align, window_alignment(bus, b_res->flags));
+-	size0 = calculate_memsize(size, min_size, 0, 0, resource_size(b_res), min_align);
++	win_align = window_alignment(bus, b_res->flags);
++	min_align = calculate_head_align(aligns, max_order);
++	min_align = max(min_align, win_align);
++	size0 = calculate_memsize(size, min_size, 0, 0, resource_size(b_res), win_align);
+ 	add_align = max(min_align, add_align);
+ 	size1 = (!realloc_head || (realloc_head && !add_size && !children_add_size)) ? size0 :
+ 		calculate_memsize(size, min_size, add_size, children_add_size,
+-				resource_size(b_res), add_align);
++				resource_size(b_res), win_align);
+ 	if (!size0 && !size1) {
+ 		if (bus->self && (b_res->start || b_res->end))
+ 			pci_info(bus->self, "disabling bridge window %pR to %pR (unused)\n",
+-- 
+2.43.0
+

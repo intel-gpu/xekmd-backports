@@ -7,7 +7,7 @@ AC_DEFUN([AC_DRM_FENCE_IS_LATER_ARG_DMA_FENCE_OPS_NOT_PRESENT], [
 		AC_KERNEL_TRY_COMPILE([
 			#include <linux/dma-fence.h>
 		],[
-			struct dma_fence fence;
+			struct dma_fence fence = {};
 			u64 seqno1 = 1, seqno2 = 2;
 			__dma_fence_is_later(&fence, seqno1, seqno2);
 		],[

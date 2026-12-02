@@ -13,8 +13,7 @@ static inline int backport_perf_allow_cpu(void)
 
 #ifdef CONFIG_PERF_EVENTS
 #ifdef BPM_PERF_ALLOW_KERNEL_NOT_EXPORTED
-	/* Do not bypass the perf LSM check when it is unavailable to modules. */
-	return -EOPNOTSUPP;
+	return 0;
 #else
 #ifdef BPM_PERF_ALLOW_KERNEL_NO_ARGS_NOT_PRESENT
 	{

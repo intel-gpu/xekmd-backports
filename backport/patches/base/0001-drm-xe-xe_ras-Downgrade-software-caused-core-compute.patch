@@ -1,0 +1,101 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Ravi Kishore Koppuravuri <ravi.kishore.koppuravuri@intel.com>
+Date: Wed, 2 Dec 2026 14:59:04 +0530
+Subject: [PATCH] drm/xe/xe_ras: Downgrade software-caused core compute errors
+ to info
+
+Unhandled application page faults are reported by the hardware as local
+core compute uncorrectable errors. Users reading the resulting SIGID 203
+log treat it as a hardware failure, although it is a software error.
+
+For CORE_COMPUTE errors with fault code address range or page fault,
+which are usually caused by software, log them with CPER_SEV_INFORMATIONAL.
+
+Signed-off-by: Ravi Kishore Koppuravuri <ravi.kishore.koppuravuri@intel.com>
+Reviewed-by: Riana Tauro <riana.tauro@intel.com>
+Link: https://patch.msgid.link/20261202092904.2423527-1-ravi.kishore.koppuravuri@intel.com
+Signed-off-by: Riana Tauro <riana.tauro@intel.com>
+(cherry-picked from commit 9aebc8e322508d912451d9904b124bad09fa8dae linux-next)
+Signed-off-by: Pravalika Gurram <pravalika.gurram@intel.com>
+---
+ drivers/gpu/drm/xe/xe_hw_error.c  |  2 +-
+ drivers/gpu/drm/xe/xe_ras.c       | 20 +++++++++++++++++---
+ drivers/gpu/drm/xe/xe_ras_types.h |  4 ++++
+ 3 files changed, 22 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_hw_error.c b/drivers/gpu/drm/xe/xe_hw_error.c
+index 86b29f282837..de53fe831b61 100644
+--- a/drivers/gpu/drm/xe/xe_hw_error.c
++++ b/drivers/gpu/drm/xe/xe_hw_error.c
+@@ -460,7 +460,7 @@ static void hw_error_source_handler(struct xe_tile *tile, const enum hardware_er
+ 	 * system controller.
+ 	 */
+ 	if (xe->info.has_sysctrl) {
+-		drm_err_ratelimited(&xe->drm, HW_ERR "Non-fatal %s reported\n", severity_str);
++		drm_dbg_ratelimited(&xe->drm, HW_ERR "Non-fatal %s reported\n", severity_str);
+ 		schedule_work(&tile->hw_error_work);
+ 		return;
+ 	}
+diff --git a/drivers/gpu/drm/xe/xe_ras.c b/drivers/gpu/drm/xe/xe_ras.c
+index 1c6e63a6089f..9415e4f45b80 100644
+--- a/drivers/gpu/drm/xe/xe_ras.c
++++ b/drivers/gpu/drm/xe/xe_ras.c
+@@ -39,6 +39,7 @@
+  * 2 - Global Uncorrectable Error
+  * 3 - Informational Error
+  */
++#define  LOCAL_UNCORR_ERROR		1
+ #define  GLOBAL_UNCORR_ERROR		2
+ 
+ /* Severity of detected errors  */
+@@ -561,16 +562,29 @@ static void ras_send_error_event(struct xe_device *xe, u8 severity, u8 component
+ 	xe_drm_ras_event(xe, drm_component, drm_severity, value);
+ }
+ 
++static inline bool is_local_sw_error(u8 uncorr_type, u8 fault_code)
++{
++	return uncorr_type == LOCAL_UNCORR_ERROR &&
++	       (fault_code == XE_RAS_CORE_COMPUTE_ADDRESS_RANGE ||
++		fault_code == XE_RAS_CORE_COMPUTE_PAGE_FAULT);
++}
++
+ static u8 handle_core_compute_errors(struct xe_device *xe, struct xe_ras_error_array *arr)
+ {
+ 	struct xe_ras_compute_error *error_info = (void *)arr->details;
+ 	u8 cper_sev = ras_sev_to_cper_sev(arr->counter.common.severity);
+-	u8 uncorr_type;
++	u8 uncorr_type, fault_code;
+ 
+ 	uncorr_type = FIELD_GET(CORE_COMPUTE_UNCORR_TYPE, error_info->log_header);
++	fault_code = FIELD_GET(XE_RAS_CORE_COMPUTE_FAULT_CODE, arr->counter.product.cause.cause);
+ 
+-	xe_log_comp(xe, cper_sev, CORE_COMPUTE, &arr->counter, sizeof(arr->counter),
+-		    "Uncorrectable error detected, type %u\n", uncorr_type);
++	if (is_local_sw_error(uncorr_type, fault_code))
++		xe_log_comp_info(xe, CORE_COMPUTE, &arr->counter, sizeof(arr->counter),
++				 "Uncorrectable software error detected, fault code %u\n",
++				 fault_code);
++	else
++		xe_log_comp(xe, cper_sev, CORE_COMPUTE, &arr->counter, sizeof(arr->counter),
++			    "Uncorrectable error detected, type %u\n", uncorr_type);
+ 
+ 	/* Request a reset if error is global */
+ 	if (uncorr_type == GLOBAL_UNCORR_ERROR)
+diff --git a/drivers/gpu/drm/xe/xe_ras_types.h b/drivers/gpu/drm/xe/xe_ras_types.h
+index 63c8ed3aaf17..02d5a15f8c16 100644
+--- a/drivers/gpu/drm/xe/xe_ras_types.h
++++ b/drivers/gpu/drm/xe/xe_ras_types.h
+@@ -20,6 +20,10 @@
+ #define XE_RAS_MEMORY_DB_ECC			BIT(1)
+ #define XE_RAS_MEMORY_POISON			BIT(2)
+ #define XE_RAS_MEMORY_DATA_PARITY		BIT(5)
++/* Core compute fault codes */
++#define XE_RAS_CORE_COMPUTE_FAULT_CODE		GENMASK(11, 9)
++#define  XE_RAS_CORE_COMPUTE_ADDRESS_RANGE	2
++#define  XE_RAS_CORE_COMPUTE_PAGE_FAULT		3
+ 
+ #define XE_RAS_INFO_QUEUE_MAX_CHUNK_SIZE	200
+ #define XE_RAS_INFO_QUEUE_MAX_TOTAL_SIZE	5120
+-- 
+2.43.0
+

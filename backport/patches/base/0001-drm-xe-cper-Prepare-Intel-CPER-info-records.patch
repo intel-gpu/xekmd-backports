@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Badal Nilawar <badal.nilawar@intel.com>
 Date: Sun, 22 Nov 2026 20:18:42 +0530
-Subject: [PATCH] [TEMP] drm/xe/cper: Prepare Intel CPER info records
+Subject: [PATCH] drm/xe/cper: Prepare Intel CPER info records
 
 The RAS info queue contains error logs for detail counters, or dynamic
 counter headers followed by error logs for aggregate counters.
@@ -13,17 +13,18 @@ counter header and build one info record per header.
 Emit a CPER record for each generated info record.
 
 Reviewed-by: Raag Jadav <raag.jadav@intel.com>
+Link: https://patch.msgid.link/20261122144838.214706-8-badal.nilawar@intel.com
 Signed-off-by: Badal Nilawar <badal.nilawar@intel.com>
-(cherry-picked from https://patchwork.freedesktop.org/series/178015/#rev6)
+(cherry-picked from commit 1fd146a8cd747cb14b820fbcf10d79cffe2cd740 linux-next)
 Signed-off-by: Pravalika Gurram <pravalika.gurram@intel.com>
 ---
  drivers/gpu/drm/xe/xe_cper.c       | 257 ++++++++++++++++++++++++++++-
  drivers/gpu/drm/xe/xe_cper_types.h |  59 ++++++-
- drivers/gpu/drm/xe/xe_ras_types.h  |  26 +++
- 3 files changed, 334 insertions(+), 8 deletions(-)
+ drivers/gpu/drm/xe/xe_ras_types.h  |  27 +++
+ 3 files changed, 335 insertions(+), 8 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/xe_cper.c b/drivers/gpu/drm/xe/xe_cper.c
-index dda82eb46..1b80b365f 100644
+index dda82eb4690c..1b80b365fc73 100644
 --- a/drivers/gpu/drm/xe/xe_cper.c
 +++ b/drivers/gpu/drm/xe/xe_cper.c
 @@ -89,7 +89,7 @@ static u64 cper_timestamp_now(void)
@@ -319,7 +320,7 @@ index dda82eb46..1b80b365f 100644
  
  static void cper_emit_hw_err(struct xe_device *xe, int cper_sev, enum xe_sigid sigid,
 diff --git a/drivers/gpu/drm/xe/xe_cper_types.h b/drivers/gpu/drm/xe/xe_cper_types.h
-index 68e30df04..0748b7ec9 100644
+index 68e30df0440e..0748b7ec9464 100644
 --- a/drivers/gpu/drm/xe/xe_cper_types.h
 +++ b/drivers/gpu/drm/xe/xe_cper_types.h
 @@ -12,6 +12,11 @@
@@ -409,18 +410,19 @@ index 68e30df04..0748b7ec9 100644
   * struct xe_cper - Xe CPER state
   */
 diff --git a/drivers/gpu/drm/xe/xe_ras_types.h b/drivers/gpu/drm/xe/xe_ras_types.h
-index d905c8f94..2054b1ce0 100644
+index 1a03de84074c..80f5d46d2dc2 100644
 --- a/drivers/gpu/drm/xe/xe_ras_types.h
 +++ b/drivers/gpu/drm/xe/xe_ras_types.h
-@@ -12,6 +12,7 @@
+@@ -12,6 +12,8 @@
  #define XE_RAS_NUM_COUNTERS			16
  #define XE_RAS_NUM_ERROR_ARR			3
  #define XE_RAS_NUM_PAGES			25
-+#define XE_RAS_ERROR_DWORDS_MAX				16
++#define XE_RAS_ERROR_DWORDS_MAX			16
++
  /* Error bits in IEH global error status register */
  #define XE_RAS_SOC_IEH_PUNIT			BIT(1)
- #define XE_RAS_PCIE_IEH_GPMA			BIT(5)
-@@ -173,6 +174,31 @@ struct xe_ras_info_queue_data_response {
+ /* Device memory error categories */
+@@ -171,6 +173,31 @@ struct xe_ras_info_queue_data_response {
  	u8 data[XE_RAS_INFO_QUEUE_MAX_CHUNK_SIZE];
  } __packed;
  

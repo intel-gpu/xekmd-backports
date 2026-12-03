@@ -2,6 +2,7 @@ From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Stuart Summers <stuart.summers@intel.com>
 Date: Fri, 20 Nov 2026 05:47:27 +0000
 Subject: [PATCH] [TEMP] drm/xe: Work around media 52-bit limitation on CRI
+
 CRI media only supports 46-bit GPA. With the IOMMU handing out IOVAs
 above 46 bits this shows up as ATS translation errors and a media
 GuC load failure.
@@ -48,10 +49,10 @@ Signed-off-by: Stuart Summers <stuart.summers@intel.com>
 (cherry-picked from https://patchwork.freedesktop.org/series/179173/#rev1)
 Signed-off-by: Pravalika Gurram <pravalika.gurram@intel.com>
 ---
- drivers/gpu/drm/xe/xe_device.c                |   6 +
+ drivers/gpu/drm/xe/xe_device.c                |  10 +
  drivers/gpu/drm/xe/xe_device_wa_oob.rules     |   1 +
  drivers/gpu/drm/xe/xe_pci.c                   |  54 ++++-
- drivers/gpu/drm/xe/xe_pm.c                    |   8 +
+ drivers/gpu/drm/xe/xe_pm.c                    |   4 +
  drivers/gpu/drm/xe/xe_sysctrl.c               | 185 ++++++++++++++++++
  drivers/gpu/drm/xe/xe_sysctrl.h               |   2 +
  drivers/gpu/drm/xe/xe_sysctrl_mailbox_types.h |  34 ++++
@@ -59,10 +60,10 @@ Signed-off-by: Pravalika Gurram <pravalika.gurram@intel.com>
  8 files changed, 294 insertions(+), 2 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/xe_device.c b/drivers/gpu/drm/xe/xe_device.c
-index 1765e65b9..ededbe053 100644
+index 7ed1043bb0f5..250719b6ede2 100644
 --- a/drivers/gpu/drm/xe/xe_device.c
 +++ b/drivers/gpu/drm/xe/xe_device.c
-@@ -1115,6 +1115,12 @@ int xe_device_probe(struct xe_device *xe)
+@@ -1116,6 +1116,12 @@ int xe_device_probe(struct xe_device *xe)
  	if (err)
  		return err;
  
@@ -75,8 +76,19 @@ index 1765e65b9..ededbe053 100644
  	err = xe_ras_init(xe);
  	if (err)
  		return err;
+@@ -1641,6 +1647,10 @@ int xe_device_resume(struct xe_device *xe, bool flr)
+ 
+ 	xe_irq_resume(xe);
+ 
++	err = xe_sysctrl_media_defeature(xe);
++	if (err)
++		return err;
++
+ 	for_each_gt(gt, xe, id) {
+ 		err = xe_gt_resume(gt);
+ 		if (err)
 diff --git a/drivers/gpu/drm/xe/xe_device_wa_oob.rules b/drivers/gpu/drm/xe/xe_device_wa_oob.rules
-index 4bb1e2026..fd6e9e6be 100644
+index 4bb1e2026dfe..fd6e9e6be856 100644
 --- a/drivers/gpu/drm/xe/xe_device_wa_oob.rules
 +++ b/drivers/gpu/drm/xe/xe_device_wa_oob.rules
 @@ -10,3 +10,4 @@
@@ -85,7 +97,7 @@ index 4bb1e2026..fd6e9e6be 100644
  15020021844	PLATFORM(CRESCENTISLAND)
 +14028632488    PLATFORM(CRESCENTISLAND)
 diff --git a/drivers/gpu/drm/xe/xe_pci.c b/drivers/gpu/drm/xe/xe_pci.c
-index dc1e0d66c..30999d06b 100644
+index 7400f9d96f8d..a5c7b7987bcc 100644
 --- a/drivers/gpu/drm/xe/xe_pci.c
 +++ b/drivers/gpu/drm/xe/xe_pci.c
 @@ -7,6 +7,9 @@
@@ -98,7 +110,7 @@ index dc1e0d66c..30999d06b 100644
  #include <linux/module.h>
  #include <linux/pci.h>
  #include <linux/pm_runtime.h>
-@@ -811,6 +814,44 @@ static int xe_probe_info_early(struct xe_device *xe,
+@@ -812,6 +815,44 @@ static int xe_probe_info_early(struct xe_device *xe,
  	return 0;
  }
  
@@ -143,7 +155,7 @@ index dc1e0d66c..30999d06b 100644
  /*
   * Whether the user wants media at all.  The default (-1) leaves the decision
   * to the driver.
-@@ -818,7 +859,7 @@ static int xe_probe_info_early(struct xe_device *xe,
+@@ -819,7 +860,7 @@ static int xe_probe_info_early(struct xe_device *xe,
  static bool media_wanted(struct xe_device *xe)
  {
  	if (xe_modparam.enable_media < 0)
@@ -152,7 +164,7 @@ index dc1e0d66c..30999d06b 100644
  
  	return xe_modparam.enable_media;
  }
-@@ -855,9 +896,18 @@ static int xe_info_init_early(struct xe_device *xe,
+@@ -856,9 +897,18 @@ static int xe_info_init_early(struct xe_device *xe,
  	xe_wa_process_device_oob(xe);
  
  	xe->info.media_allowed = media_wanted(xe) &&
@@ -173,21 +185,10 @@ index dc1e0d66c..30999d06b 100644
  	xe->info.vm_max_level = desc->vm_max_level;
  	xe->info.vram_flags = desc->vram_flags;
 diff --git a/drivers/gpu/drm/xe/xe_pm.c b/drivers/gpu/drm/xe/xe_pm.c
-index 6a43451e7..29e26fd32 100644
+index 7af3bedf2d6b..ad10150dc6c0 100644
 --- a/drivers/gpu/drm/xe/xe_pm.c
 +++ b/drivers/gpu/drm/xe/xe_pm.c
-@@ -265,6 +265,10 @@ int xe_pm_resume(struct xe_device *xe)
- 
- 	xe_irq_resume(xe);
- 
-+	err = xe_sysctrl_media_defeature(xe);
-+	if (err)
-+		goto err;
-+
- 	for_each_gt(gt, xe, id) {
- 		err = xe_gt_resume(gt);
- 		if (err)
-@@ -717,6 +721,10 @@ int xe_pm_runtime_resume(struct xe_device *xe)
+@@ -643,6 +643,10 @@ int xe_pm_runtime_resume(struct xe_device *xe)
  	 */
  	xe_sysctrl_pm_resume(xe);
  
@@ -199,7 +200,7 @@ index 6a43451e7..29e26fd32 100644
  
  	xe_irq_resume(xe);
 diff --git a/drivers/gpu/drm/xe/xe_sysctrl.c b/drivers/gpu/drm/xe/xe_sysctrl.c
-index a3fff95d1..7497b2ffb 100644
+index a3fff95d16ea..7497b2ffb30c 100644
 --- a/drivers/gpu/drm/xe/xe_sysctrl.c
 +++ b/drivers/gpu/drm/xe/xe_sysctrl.c
 @@ -5,12 +5,16 @@
@@ -419,7 +420,7 @@ index a3fff95d1..7497b2ffb 100644
 +	xe_info(xe, "sysctrl: media configuration failed, continuing without media\n");
 +}
 diff --git a/drivers/gpu/drm/xe/xe_sysctrl.h b/drivers/gpu/drm/xe/xe_sysctrl.h
-index c0b6d4330..e1d418194 100644
+index c0b6d4330c88..e1d4181942e0 100644
 --- a/drivers/gpu/drm/xe/xe_sysctrl.h
 +++ b/drivers/gpu/drm/xe/xe_sysctrl.h
 @@ -18,6 +18,8 @@ static inline struct xe_device *sc_to_xe(struct xe_sysctrl *sc)
@@ -432,7 +433,7 @@ index c0b6d4330..e1d418194 100644
  void xe_sysctrl_pm_resume(struct xe_device *xe);
  bool xe_sysctrl_is_oobmsm_fw_ready(struct xe_device *xe);
 diff --git a/drivers/gpu/drm/xe/xe_sysctrl_mailbox_types.h b/drivers/gpu/drm/xe/xe_sysctrl_mailbox_types.h
-index 50b1d9aba..85ad92ffb 100644
+index 50b1d9abaf1f..85ad92ffb2b1 100644
 --- a/drivers/gpu/drm/xe/xe_sysctrl_mailbox_types.h
 +++ b/drivers/gpu/drm/xe/xe_sysctrl_mailbox_types.h
 @@ -15,11 +15,13 @@
@@ -489,7 +490,7 @@ index 50b1d9aba..85ad92ffb 100644
   * struct xe_sysctrl_app_status_req - Get application status request
   *
 diff --git a/drivers/gpu/drm/xe/xe_sysctrl_types.h b/drivers/gpu/drm/xe/xe_sysctrl_types.h
-index 605bdc62e..0cf265df1 100644
+index 605bdc62e0bf..0cf265df1aa7 100644
 --- a/drivers/gpu/drm/xe/xe_sysctrl_types.h
 +++ b/drivers/gpu/drm/xe/xe_sysctrl_types.h
 @@ -75,6 +75,12 @@ struct xe_sysctrl {

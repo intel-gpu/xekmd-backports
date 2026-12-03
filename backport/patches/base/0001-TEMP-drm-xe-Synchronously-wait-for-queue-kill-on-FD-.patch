@@ -55,10 +55,10 @@ Signed-off-by: Pravalika Gurram <pravalika.gurram@intel.com>
  8 files changed, 77 insertions(+)
 
 diff --git a/drivers/gpu/drm/xe/xe_device.c b/drivers/gpu/drm/xe/xe_device.c
-index 9d124800d..7856f8291 100644
+index dce3a0dd5156..d48869b7bca6 100644
 --- a/drivers/gpu/drm/xe/xe_device.c
 +++ b/drivers/gpu/drm/xe/xe_device.c
-@@ -192,8 +192,13 @@ static void xe_file_close(struct drm_device *dev, struct drm_file *file)
+@@ -193,8 +193,13 @@ static void xe_file_close(struct drm_device *dev, struct drm_file *file)
  		if (q->vm && q->hwe->hw_engine_group)
  			xe_hw_engine_group_del_exec_queue(q->hwe->hw_engine_group, q);
  		xe_exec_queue_kill(q);
@@ -73,10 +73,10 @@ index 9d124800d..7856f8291 100644
  		xe_vm_close_and_put(vm);
  
 diff --git a/drivers/gpu/drm/xe/xe_exec_queue.c b/drivers/gpu/drm/xe/xe_exec_queue.c
-index b56da21cc..6d6453f2d 100644
+index 992181163d46..25428de0e882 100644
 --- a/drivers/gpu/drm/xe/xe_exec_queue.c
 +++ b/drivers/gpu/drm/xe/xe_exec_queue.c
-@@ -1769,6 +1769,19 @@ void xe_exec_queue_kill(struct xe_exec_queue *q)
+@@ -1808,6 +1808,19 @@ void xe_exec_queue_kill(struct xe_exec_queue *q)
  	xe_vm_remove_compute_exec_queue(q->vm, q);
  }
  
@@ -97,10 +97,10 @@ index b56da21cc..6d6453f2d 100644
   * xe_exec_queue_destroy_ioctl() - Destroy an exec queue via IOCTL
   * @dev: DRM device
 diff --git a/drivers/gpu/drm/xe/xe_exec_queue.h b/drivers/gpu/drm/xe/xe_exec_queue.h
-index fb090704d..a8e1bdaa3 100644
+index e0b67f54223c..9051b2cd7d55 100644
 --- a/drivers/gpu/drm/xe/xe_exec_queue.h
 +++ b/drivers/gpu/drm/xe/xe_exec_queue.h
-@@ -119,6 +119,7 @@ bool xe_exec_queue_is_lr(struct xe_exec_queue *q);
+@@ -120,6 +120,7 @@ bool xe_exec_queue_is_lr(struct xe_exec_queue *q);
  bool xe_exec_queue_is_idle(struct xe_exec_queue *q);
  
  void xe_exec_queue_kill(struct xe_exec_queue *q);
@@ -109,11 +109,11 @@ index fb090704d..a8e1bdaa3 100644
  int xe_exec_queue_create_ioctl(struct drm_device *dev, void *data,
  			       struct drm_file *file);
 diff --git a/drivers/gpu/drm/xe/xe_exec_queue_types.h b/drivers/gpu/drm/xe/xe_exec_queue_types.h
-index 1079191aa..25d8d16d2 100644
+index a90758a6ae61..a3c352d1105e 100644
 --- a/drivers/gpu/drm/xe/xe_exec_queue_types.h
 +++ b/drivers/gpu/drm/xe/xe_exec_queue_types.h
-@@ -310,6 +310,8 @@ struct xe_exec_queue_ops {
- 	int (*init)(struct xe_exec_queue *q);
+@@ -312,6 +312,8 @@ struct xe_exec_queue_ops {
+ 	void (*reinit_kernel)(struct xe_exec_queue *q);
  	/** @kill: Kill inflight submissions for backend */
  	void (*kill)(struct xe_exec_queue *q);
 +	/** @kill_sync: Wait for the backend to stop queue scheduling */
@@ -122,7 +122,7 @@ index 1079191aa..25d8d16d2 100644
  	void (*fini)(struct xe_exec_queue *q);
  	/**
 diff --git a/drivers/gpu/drm/xe/xe_gt_sriov_vf.c b/drivers/gpu/drm/xe/xe_gt_sriov_vf.c
-index 2a5f2064a..a1bea4ac1 100644
+index 2a5f2064ad3e..a1bea4ac13af 100644
 --- a/drivers/gpu/drm/xe/xe_gt_sriov_vf.c
 +++ b/drivers/gpu/drm/xe/xe_gt_sriov_vf.c
 @@ -911,6 +911,7 @@ static void vf_start_migration_recovery(struct xe_gt *gt)
@@ -134,10 +134,10 @@ index 2a5f2064a..a1bea4ac1 100644
  		started = queue_work(gt->ordered_wq, &gt->sriov.vf.migration.worker);
  		xe_gt_sriov_info(gt, "VF migration recovery %s\n", started ?
 diff --git a/drivers/gpu/drm/xe/xe_guc_submit.c b/drivers/gpu/drm/xe/xe_guc_submit.c
-index 5a87683cd..9265a872d 100644
+index 45515cd1fd56..43b60c37ed6d 100644
 --- a/drivers/gpu/drm/xe/xe_guc_submit.c
 +++ b/drivers/gpu/drm/xe/xe_guc_submit.c
-@@ -315,6 +315,7 @@ int xe_guc_submit_init(struct xe_guc *guc, unsigned int num_ids)
+@@ -318,6 +318,7 @@ int xe_guc_submit_init(struct xe_guc *guc, unsigned int num_ids)
  	gt->exec_queue_ops = &guc_exec_queue_ops;
  
  	xa_init(&guc->submission_state.exec_queue_lookup);
@@ -145,7 +145,7 @@ index 5a87683cd..9265a872d 100644
  
  	primelockdep(guc);
  
-@@ -550,6 +551,26 @@ static bool vf_recovery(struct xe_guc *guc)
+@@ -553,6 +554,26 @@ static bool vf_recovery(struct xe_guc *guc)
  	return xe_gt_recovery_pending(guc_to_gt(guc));
  }
  
@@ -172,7 +172,7 @@ index 5a87683cd..9265a872d 100644
  static void xe_guc_exec_queue_trigger_cleanup(struct xe_exec_queue *q)
  {
  	struct xe_guc *guc = exec_queue_to_guc(q);
-@@ -1413,6 +1434,7 @@ void xe_guc_submit_wedge(struct xe_guc *guc)
+@@ -1419,6 +1440,7 @@ void xe_guc_submit_wedge(struct xe_guc *guc)
  			if (xe_exec_queue_get_unless_zero(q))
  				set_exec_queue_wedged(q);
  		mutex_unlock(&guc->submission_state.lock);
@@ -180,7 +180,7 @@ index 5a87683cd..9265a872d 100644
  	} else {
  		/* Forcefully kill any remaining exec queues, signal fences */
  		guc_submit_reset_prepare(guc);
-@@ -2279,6 +2301,28 @@ static void guc_exec_queue_kill(struct xe_exec_queue *q)
+@@ -2318,6 +2340,28 @@ static void guc_exec_queue_kill(struct xe_exec_queue *q)
  	xe_guc_exec_queue_trigger_cleanup(q);
  }
  
@@ -209,15 +209,15 @@ index 5a87683cd..9265a872d 100644
  static void guc_exec_queue_add_msg(struct xe_exec_queue *q, struct xe_sched_msg *msg,
  				   u32 opcode)
  {
-@@ -2756,6 +2800,7 @@ static u64 guc_exec_queue_reset_status(struct xe_exec_queue *q)
- static const struct xe_exec_queue_ops guc_exec_queue_ops = {
+@@ -2809,6 +2853,7 @@ static const struct xe_exec_queue_ops guc_exec_queue_ops = {
  	.init = guc_exec_queue_init,
+ 	.reinit_kernel = guc_exec_queue_reinit_kernel,
  	.kill = guc_exec_queue_kill,
 +	.kill_sync = guc_exec_queue_kill_sync,
  	.fini = guc_exec_queue_fini,
  	.destroy = guc_exec_queue_destroy,
  	.set_priority = guc_exec_queue_set_priority,
-@@ -2837,6 +2882,7 @@ static int guc_submit_reset_prepare(struct xe_guc *guc)
+@@ -2890,6 +2935,7 @@ static int guc_submit_reset_prepare(struct xe_guc *guc)
  	ret = atomic_fetch_or(1, &guc->submission_state.stopped);
  	smp_wmb();
  	wake_up_all(&guc->ct.wq);
@@ -225,7 +225,7 @@ index 5a87683cd..9265a872d 100644
  
  	return ret;
  }
-@@ -3371,6 +3417,7 @@ static void handle_sched_done(struct xe_guc *guc, struct xe_exec_queue *q,
+@@ -3424,6 +3470,7 @@ static void handle_sched_done(struct xe_guc *guc, struct xe_exec_queue *q,
  		clear_exec_queue_pending_enable(q);
  		smp_wmb();
  		wake_up_all(&guc->ct.wq);
@@ -233,7 +233,7 @@ index 5a87683cd..9265a872d 100644
  	} else {
  		bool was_pending;
  
-@@ -3416,6 +3463,7 @@ static void handle_sched_done(struct xe_guc *guc, struct xe_exec_queue *q,
+@@ -3469,6 +3516,7 @@ static void handle_sched_done(struct xe_guc *guc, struct xe_exec_queue *q,
  		 */
  		smp_wmb();
  		wake_up_all(&guc->ct.wq);
@@ -242,7 +242,7 @@ index 5a87683cd..9265a872d 100644
  }
  
 diff --git a/drivers/gpu/drm/xe/xe_guc_submit.h b/drivers/gpu/drm/xe/xe_guc_submit.h
-index e7a24f8ec..25e323598 100644
+index 8b9da6b28679..609504792487 100644
 --- a/drivers/gpu/drm/xe/xe_guc_submit.h
 +++ b/drivers/gpu/drm/xe/xe_guc_submit.h
 @@ -27,6 +27,7 @@ void xe_guc_submit_unpause(struct xe_guc *guc);
@@ -254,7 +254,7 @@ index e7a24f8ec..25e323598 100644
  int xe_guc_read_stopped(struct xe_guc *guc);
  int xe_guc_sched_done_handler(struct xe_guc *guc, u32 *msg, u32 len);
 diff --git a/drivers/gpu/drm/xe/xe_guc_types.h b/drivers/gpu/drm/xe/xe_guc_types.h
-index 3dbcb1331..3f3138d67 100644
+index 3dbcb1331690..3f3138d6750d 100644
 --- a/drivers/gpu/drm/xe/xe_guc_types.h
 +++ b/drivers/gpu/drm/xe/xe_guc_types.h
 @@ -93,6 +93,12 @@ struct xe_guc {

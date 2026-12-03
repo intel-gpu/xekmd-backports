@@ -1,7 +1,9 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Stuart Summers <stuart.summers@intel.com>
 Date: Fri, 20 Nov 2026 05:47:13 +0000
-Subject: [PATCH] [TEMP] drm/xe: Process device OOB workarounds during early info init
+Subject: [PATCH] [TEMP] drm/xe: Process device OOB workarounds during early
+ info init
+
 Device OOB workarounds only match on platform, subplatform and platform
 step, all of which are known once xe_info_init_early() has copied them
 out of the device descriptor. Processing them there instead of in
@@ -20,10 +22,10 @@ Signed-off-by: Pravalika Gurram <pravalika.gurram@intel.com>
  2 files changed, 14 insertions(+), 3 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/xe_device.c b/drivers/gpu/drm/xe/xe_device.c
-index bdf98f94b..0bb2ceeb8 100644
+index 6109c9ed2b77..a9f2cc07f746 100644
 --- a/drivers/gpu/drm/xe/xe_device.c
 +++ b/drivers/gpu/drm/xe/xe_device.c
-@@ -846,9 +846,6 @@ int xe_device_probe_early(struct xe_device *xe)
+@@ -847,9 +847,6 @@ int xe_device_probe_early(struct xe_device *xe)
  {
  	int err;
  
@@ -34,7 +36,7 @@ index bdf98f94b..0bb2ceeb8 100644
  	if (err)
  		return err;
 diff --git a/drivers/gpu/drm/xe/xe_pci.c b/drivers/gpu/drm/xe/xe_pci.c
-index 78f8eabb4..e0ed82926 100644
+index c3bbfad9b4f3..ad5414243e89 100644
 --- a/drivers/gpu/drm/xe/xe_pci.c
 +++ b/drivers/gpu/drm/xe/xe_pci.c
 @@ -15,6 +15,8 @@
@@ -46,15 +48,15 @@ index 78f8eabb4..e0ed82926 100644
  #include "display/xe_display.h"
  #include "regs/xe_gt_regs.h"
  #include "regs/xe_regs.h"
-@@ -39,6 +41,7 @@
- #include "xe_survivability_mode.h"
+@@ -40,6 +42,7 @@
  #include "xe_tile.h"
  #include "xe_tile_printk.h"
+ #include "xe_wedge.h"
 +#include "xe_wa.h"
  
  enum toggle_d3cold {
  	D3COLD_DISABLE,
-@@ -790,6 +793,17 @@ static int xe_info_init_early(struct xe_device *xe,
+@@ -791,6 +794,17 @@ static int xe_info_init_early(struct xe_device *xe,
  	xe->info.subplatform = subplatform_desc ?
  		subplatform_desc->subplatform : XE_SUBPLATFORM_NONE;
  

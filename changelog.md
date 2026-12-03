@@ -40,6 +40,9 @@ This format provides direct traceability to the Xe KMD Backport and OOT-backport
 
 | Release version | Source | SHA | Commit header |
 |---|---|---|---|
+| `xebr_v7.3.22_261118.19` | | | |
+| | oot-backport/main | [`9a36f103e`](<https://github.com/intel-gpu/xekmd-backports/commit/9a36f103ebae9537e7b555db15b60339ca6e89f5>) | drm/xe/sriov: avoid reclaim cancellation warnings on older kernels |
+| | | `237d6d13a` | Add another Ocode binary entry |
 | `xebr_v7.3.21_261118.18` | | | |
 | | oot-backport/main | [`b5490ca5c`](<https://github.com/intel-gpu/xekmd-backports/commit/b5490ca5c70a164340de8acdf0b0517d1f6cd1a0>) | backport-include/linux: Avoid guard lock macro redefinition |
 | | oot-backport/main | [`3247a3c80`](<https://github.com/intel-gpu/xekmd-backports/commit/3247a3c80fe5dd1704f974441f68f6ddb3d2fe9c>) | backport-include/linux: Include linux/err.h in cleanup.h |

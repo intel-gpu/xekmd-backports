@@ -26,6 +26,7 @@
  */
 
 MODULE_FIRMWARE("xe/cri_ocode_27.bin");
+MODULE_FIRMWARE("xe/cri_ocode_28.bin");
 
 /*
  * The component should load quite quickly in most cases, but it could take

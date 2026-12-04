@@ -1,0 +1,68 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Badal Nilawar <badal.nilawar@intel.com>
+Date: Wed, 2 Dec 2026 16:48:26 +0530
+Subject: [PATCH] drm/xe: Request vendor recovery for AMC firmware download
+ alert
+
+AMC reports a firmware download alert when a device firmware update is
+in progress. Request vendor-specific recovery so userspace can identify
+the alert reason and perform the documented recovery.
+
+Reviewed-by: Anshuman Gupta <anshuman.gupta@intel.com>
+Reviewed-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+Link: https://patch.msgid.link/20261202111820.1404257-12-badal.nilawar@intel.com
+Signed-off-by: Badal Nilawar <badal.nilawar@intel.com>
+(cherry-picked from commit c6fe3bf08f392a35849e4eedba17ebacdd8d122d linux-next)
+Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
+---
+ drivers/gpu/drm/xe/xe_amc.c   |  3 +++
+ drivers/gpu/drm/xe/xe_wedge.c | 19 +++++++++++++++++++
+ 2 files changed, 22 insertions(+)
+
+diff --git a/drivers/gpu/drm/xe/xe_amc.c b/drivers/gpu/drm/xe/xe_amc.c
+index db6bc1215..570c0fa1f 100644
+--- a/drivers/gpu/drm/xe/xe_amc.c
++++ b/drivers/gpu/drm/xe/xe_amc.c
+@@ -217,6 +217,9 @@ static void xe_amc_work(struct work_struct *work)
+ 
+ 	switch (alert_reason) {
+ 	case AMC_ALERT_FW_DOWNLOAD:
++		alert_str = amc_alert[alert_reason];
++		recovery = DRM_WEDGE_RECOVERY_VENDOR;
++		break;
+ 	case AMC_ALERT_OOB_RESET:
+ 		alert_str = amc_alert[alert_reason];
+ 		recovery = DRM_WEDGE_RECOVERY_REBIND | DRM_WEDGE_RECOVERY_BUS_RESET;
+diff --git a/drivers/gpu/drm/xe/xe_wedge.c b/drivers/gpu/drm/xe/xe_wedge.c
+index 2f35937c5..04c05d69d 100644
+--- a/drivers/gpu/drm/xe/xe_wedge.c
++++ b/drivers/gpu/drm/xe/xe_wedge.c
+@@ -53,6 +53,25 @@
+  *
+  * - Admin/userspace consumer can use firmware flashing tools like fwupd to flash
+  *   firmware and restore device to normal operation.
++ *   
++ * Case: Firmware Download (AMC alert)
++ * -----------------------------------
++ *
++ * Identification Hint
++ * +++++++++++++++++++
++ *
++ * ``WEDGED=vendor-specific`` drm device wedged uevent with
++ * ``/sys/bus/pci/devices/<device>/amc_alert_reason`` reporting
++ * ``Firmware Download`` indicates that a firmware download is in progress.
++ *
++ * Recovery Procedure
++ * ++++++++++++++++++
++ *
++ * Once ``WEDGED=vendor-specific`` drm device wedged uevent is received, follow
++ * the below steps
++ *
++ * - Check the AMC alert reason sysfs. If it reports ``Firmware Download``,
++ *   ensure device reset completes and re-enumerate the device.
+  */
+ 
+ static void wedge_work(struct work_struct *work)
+-- 
+2.43.0
+

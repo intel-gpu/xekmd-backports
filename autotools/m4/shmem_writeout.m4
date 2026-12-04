@@ -9,7 +9,7 @@ AC_DEFUN([AC_SHMEM_WRITEOUT_NOT_PRESENT], [
                         #include <linux/swap.h>
                 ],[
                         struct folio *folio = NULL;
-                        int ret = shmem_writeout(folio, NULL, NULL);
+                        return shmem_writeout(folio, NULL, NULL);
                 ],[
                 ],[
                         AC_DEFINE(BPM_SHMEM_WRITEOUT_NOT_PRESENT, 1,

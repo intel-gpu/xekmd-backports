@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Badal Nilawar <badal.nilawar@intel.com>
+Date: Wed, 2 Dec 2026 16:48:23 +0530
+Subject: [PATCH] drm/xe: Request cold-reset recovery on AMC OOB request alert
+
+AMC sends an OOB power-down request alert to KMD before powering down the
+SoC. Notify userspace through a uevent to request cold-reset recovery.
+
+Reviewed-by: Anshuman Gupta <anshuman.gupta@intel.com>
+Link: https://patch.msgid.link/20261202111820.1404257-9-badal.nilawar@intel.com
+Signed-off-by: Badal Nilawar <badal.nilawar@intel.com>
+(cherry-picked from commit 10ba9b264e0a55032ef942076826bdb8637953ff linux-next)
+Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
+---
+ drivers/gpu/drm/xe/xe_amc.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_amc.c b/drivers/gpu/drm/xe/xe_amc.c
+index 1069ec365..3ae55461b 100644
+--- a/drivers/gpu/drm/xe/xe_amc.c
++++ b/drivers/gpu/drm/xe/xe_amc.c
+@@ -164,12 +164,12 @@ static void xe_amc_work(struct work_struct *work)
+ 
+ 	switch (alert_reason) {
+ 	case AMC_ALERT_FW_DOWNLOAD:
+-	case AMC_ALERT_OOB_REQUEST:
+ 	case AMC_ALERT_OOB_RESET:
+ 	case AMC_ALERT_CATERR:
+ 		alert_str = amc_alert[alert_reason];
+ 		recovery = DRM_WEDGE_RECOVERY_REBIND | DRM_WEDGE_RECOVERY_BUS_RESET;
+ 		break;
++	case AMC_ALERT_OOB_REQUEST:
+ 	case AMC_ALERT_THERMAL_TRIP:
+ 		alert_str = amc_alert[alert_reason];
+ 		recovery = DRM_WEDGE_RECOVERY_COLD_RESET;
+-- 
+2.43.0
+

@@ -40,6 +40,17 @@ This format provides direct traceability to the Xe KMD Backport and OOT-backport
 
 | Release version | Source | SHA | Commit header |
 |---|---|---|---|
+| `xebr_v7.3.24_261118.19` | | | |
+| | ML v6 | [Patchwork](<https://patchwork.freedesktop.org/series/178015/#rev6>) | &#91;TEMP&#93; drm/xe/cper: Drop redundant counter argument |
+| | ML v6 | [Patchwork](<https://patchwork.freedesktop.org/series/178015/#rev6>) | &#91;TEMP&#93; drm/xe/cper: Prepare Intel CPER info records |
+| | ML v2 | [Patchwork](<https://patchwork.freedesktop.org/series/178316/#rev2>) | &#91;TEMP&#93; drm/xe/xe_ras: Add support for PCIe error component handling |
+| | ML v6 | [Patchwork](<https://patchwork.freedesktop.org/series/178015/#rev6>) | &#91;TEMP&#93; drm/xe/xe_ras: Add support to retrieve info queue data |
+| | linux-next | [`69af722a1`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=69af722a1421e383f9aa7b36c1a7745be1d793c3>) | drm/xe/cper: Drop redundant counter argument |
+| | linux-next | [`1fd146a8c`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=1fd146a8cd747cb14b820fbcf10d79cffe2cd740>) | drm/xe/cper: Prepare Intel CPER info records |
+| | linux-next | [`3a152bef0`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=3a152bef0b16138331dc16c3caf5bcfa9fca1f40>) | drm/xe/xe_ras: Add support to retrieve info queue data |
+| | linux-next | [`9aebc8e32`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=9aebc8e322508d912451d9904b124bad09fa8dae>) | drm/xe/xe_ras: Downgrade software-caused core compute errors to info |
+| | ML v1 | [Patchwork](<https://patchwork.freedesktop.org/series/179728/#rev1>) | &#91;TEMP&#93; drm/xe/eu_stall: Disable TDL clk gating during EU stall sampling |
+| | | `965137c0f` | Add the BAT trigger workflow file |
 | `xebr_v7.3.22_261118.19` | | | |
 | | oot-backport/main | [`9a36f103e`](<https://github.com/intel-gpu/xekmd-backports/commit/9a36f103ebae9537e7b555db15b60339ca6e89f5>) | drm/xe/sriov: avoid reclaim cancellation warnings on older kernels |
 | | | `237d6d13a` | Add another Ocode binary entry |

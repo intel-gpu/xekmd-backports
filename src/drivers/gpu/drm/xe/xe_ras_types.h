@@ -12,15 +12,20 @@
 #define XE_RAS_NUM_COUNTERS			16
 #define XE_RAS_NUM_ERROR_ARR			3
 #define XE_RAS_NUM_PAGES			25
-#define XE_RAS_ERROR_DWORDS_MAX				16
+#define XE_RAS_ERROR_DWORDS_MAX			16
+
 /* Error bits in IEH global error status register */
 #define XE_RAS_SOC_IEH_PUNIT			BIT(1)
-#define XE_RAS_PCIE_IEH_GPMA			BIT(5)
+#define XE_RAS_PCIE_IEH_GPMA                   BIT(5)
 
 /* Device memory error categories */
 #define XE_RAS_MEMORY_DB_ECC			BIT(1)
 #define XE_RAS_MEMORY_POISON			BIT(2)
 #define XE_RAS_MEMORY_DATA_PARITY		BIT(5)
+/* Core compute fault codes */
+#define XE_RAS_CORE_COMPUTE_FAULT_CODE		GENMASK(11, 9)
+#define  XE_RAS_CORE_COMPUTE_ADDRESS_RANGE	2
+#define  XE_RAS_CORE_COMPUTE_PAGE_FAULT		3
 
 #define XE_RAS_INFO_QUEUE_MAX_CHUNK_SIZE	200
 #define XE_RAS_INFO_QUEUE_MAX_TOTAL_SIZE	5120

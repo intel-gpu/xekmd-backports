@@ -1,20 +1,22 @@
 name: BAT Testing
 
 on:
-  pull_request_target:
+  pull_request:
     branches:
       - "kernel-backport/main"
       - "kernel-backport/v6.17"
+
+env:
+  SERVER_URL: "${{ vars.SERVER_URL }}"
+  AUTH_TOKEN: "${{ vars.AUTH_TOKEN }}"
 
 jobs:
   queue-testing:
     runs-on: lgci-runner
     steps:
+      - name: Mask server
+        run: echo "::add-mask::$SERVER_URL"
+      - name: Mask token
+        run: echo "::add-mask::$AUTH_TOKEN"
       - name: Queue testing
-        run: |
-          curl --fail -X POST ${{ secrets.SERVER_URL }} \
-            --user "${{ secrets.USER }}:${{ secrets.TOKEN }}" \
-            --data-urlencode "TARGET_COMMIT=${{ github.event.pull_request.head.sha }}" \
-            --data-urlencode "PR_NUMBER=${{ github.event.pull_request.number }}" \
-            --data-urlencode "TARGET_BRANCH=${{ github.event.pull_request.base.ref }}" \
-            --data-urlencode "DEBUG=false"
+        run: curl --fail -X POST "$SERVER_URL/buildByToken/buildWithParameters?job=xe_kmd_backports_premerge&token=$AUTH_TOKEN&TARGET_COMMIT=${{ github.event.pull_request.head.sha }}&PR_NUMBER=${{ github.event.pull_request.number }}&TARGET_BRANCH=${{ github.event.pull_request.base.ref }}&DEBUG=false"

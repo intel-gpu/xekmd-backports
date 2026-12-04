@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Badal Nilawar <badal.nilawar@intel.com>
+Date: Wed, 2 Dec 2026 16:48:24 +0530
+Subject: [PATCH] drm/xe: Request cold-reset recovery on AMC CATERR alert
+
+AMC reports a CATERR when the device encounters a catastrophic error
+requiring cold-reset recovery. Notify userspace through a uevent with
+the requested recovery action so that it can perform the cold reset and
+recover the device.
+
+Reviewed-by: Anshuman Gupta <anshuman.gupta@intel.com>
+Link: https://patch.msgid.link/20261202111820.1404257-10-badal.nilawar@intel.com
+Signed-off-by: Badal Nilawar <badal.nilawar@intel.com>
+(cherry-picked from commit 6ea79c76b15dc90a6fe269971dc93637d0537370 linux-next)
+Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
+---
+ drivers/gpu/drm/xe/xe_amc.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_amc.c b/drivers/gpu/drm/xe/xe_amc.c
+index 3ae55461b..15c269d37 100644
+--- a/drivers/gpu/drm/xe/xe_amc.c
++++ b/drivers/gpu/drm/xe/xe_amc.c
+@@ -165,10 +165,10 @@ static void xe_amc_work(struct work_struct *work)
+ 	switch (alert_reason) {
+ 	case AMC_ALERT_FW_DOWNLOAD:
+ 	case AMC_ALERT_OOB_RESET:
+-	case AMC_ALERT_CATERR:
+ 		alert_str = amc_alert[alert_reason];
+ 		recovery = DRM_WEDGE_RECOVERY_REBIND | DRM_WEDGE_RECOVERY_BUS_RESET;
+ 		break;
++	case AMC_ALERT_CATERR:
+ 	case AMC_ALERT_OOB_REQUEST:
+ 	case AMC_ALERT_THERMAL_TRIP:
+ 		alert_str = amc_alert[alert_reason];
+-- 
+2.43.0
+

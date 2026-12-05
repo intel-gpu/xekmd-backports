@@ -40,6 +40,9 @@ This format provides direct traceability to the Xe KMD Backport and OOT-backport
 
 | Release version | Source | SHA | Commit header |
 |---|---|---|---|
+| `xebr_v7.3.25_261118.19` | | | |
+| | linux-next | [`2868e2fa6`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=2868e2fa60eb7eaa7ef80cdd11f887e2947ebaa3>) | drm/xe/cri: Increase default CCS preempt timeout to 7.5s |
+| | linux-next | [`71b89ce9f`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=71b89ce9fc48ad6364b62a3ae024fee6169a0e3f>) | drm/xe/guc: Scale suspend wait timeout with preempt timeout |
 | `xebr_v7.3.24_261118.19` | | | |
 | | ML v6 | [Patchwork](<https://patchwork.freedesktop.org/series/178015/#rev6>) | &#91;TEMP&#93; drm/xe/cper: Drop redundant counter argument |
 | | ML v6 | [Patchwork](<https://patchwork.freedesktop.org/series/178015/#rev6>) | &#91;TEMP&#93; drm/xe/cper: Prepare Intel CPER info records |

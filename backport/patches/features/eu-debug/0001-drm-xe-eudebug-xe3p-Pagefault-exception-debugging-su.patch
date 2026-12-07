@@ -24,7 +24,7 @@ the sync.host instruction. When the sync.host of EU thread instruction is
 called, the GuC sends XE_GUC_ACTION_NOTIFY_EU_KERNEL_DEBUG_EVENT to the
 KMD, the same as the EU breakpoint flow. Therefore, when a Pagefault
 exception raises from the EU, the KMD sends the
-DRM_XE_EUDEBUG_EVENT_EU_STOP event to the UMD, the same as the breakpoint
+DRM_XE_EUDEBUG_EVENT_SYNC_HOST event to the UMD, the same as the breakpoint
 flow handling. (The KMD does not distinguish between pagefault exception
 and breakpoint cases.)
 
@@ -32,52 +32,39 @@ v2: lrc_create adaptation (Mika)
 
 v3: adapted to eudebug v3 (Maciej)
 
+v4: ported to upstream (Maciej)
+
 Signed-off-by: Maciej Patelczyk <maciej.patelczyk@intel.com>
 Signed-off-by: Gwan-gyeong Mun <gwan-gyeong.mun@intel.com>
 Signed-off-by: Mika Kuoppala <mika.kuoppala@linux.intel.com>
 Reviewed-by: Andrzej Hajda <andrzej.hajda@intel.com>
-(cherry-picked from commit d9874b80cdbaf71c4791d479a0b746b8c7c9c8c4 eudebug-v3-xe3p-prelim)
-Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
+(cherry-picked from commit 8f7b0aead75e81620b66e6acca6a3423ee736c89 eudebug-v11-xe3p-prelim)
+Signed-off-by: Kanaka Raju Nayana <kanaka.raju.nayana@intel.com>
 ---
- drivers/gpu/drm/xe/regs/xe_lrc_layout.h   |  2 ++
- drivers/gpu/drm/xe/xe_eudebug_pagefault.c |  3 +++
- drivers/gpu/drm/xe/xe_exec_queue.c        | 16 ++++++++++++----
- drivers/gpu/drm/xe/xe_exec_queue_types.h  |  3 ++-
- drivers/gpu/drm/xe/xe_lrc.c               |  8 ++++++--
- drivers/gpu/drm/xe/xe_lrc.h               |  2 ++
- include/uapi/drm/xe_drm.h                 |  1 +
- 7 files changed, 28 insertions(+), 7 deletions(-)
+ drivers/gpu/drm/xe/regs/xe_lrc_layout.h  |  2 ++
+ drivers/gpu/drm/xe/xe_exec_queue.c       | 20 ++++++++++++++++----
+ drivers/gpu/drm/xe/xe_exec_queue_types.h |  3 ++-
+ drivers/gpu/drm/xe/xe_lrc.c              |  8 ++++++--
+ drivers/gpu/drm/xe/xe_lrc.h              |  1 +
+ include/uapi/drm/xe_drm.h                |  8 +++++++-
+ 6 files changed, 34 insertions(+), 8 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/regs/xe_lrc_layout.h b/drivers/gpu/drm/xe/regs/xe_lrc_layout.h
-index a2795aa9f..629ba9311 100644
+index a2795aa9fd71..23821bccc86c 100644
 --- a/drivers/gpu/drm/xe/regs/xe_lrc_layout.h
 +++ b/drivers/gpu/drm/xe/regs/xe_lrc_layout.h
 @@ -48,4 +48,6 @@
  #define CTX_INDIRECT_CTX_OFFSET_MASK	REG_GENMASK(15, 6)
  #define CTX_INDIRECT_CTX_OFFSET_DEFAULT	REG_FIELD_PREP(CTX_INDIRECT_CTX_OFFSET_MASK, 0xd)
  
-+#define SUP_TRANS_CATERR               BIT(24)
++#define SUP_TRANS_CATERR		BIT(24)
 +
  #endif
-diff --git a/drivers/gpu/drm/xe/xe_eudebug_pagefault.c b/drivers/gpu/drm/xe/xe_eudebug_pagefault.c
-index 4a2b68fc6..06bfa2dd2 100644
---- a/drivers/gpu/drm/xe/xe_eudebug_pagefault.c
-+++ b/drivers/gpu/drm/xe/xe_eudebug_pagefault.c
-@@ -278,6 +278,9 @@ xe_eudebug_pagefault_start(struct xe_vm *vm, struct xe_vma *vma,
- 	unsigned int fw_ref;
- 	int lrc_idx;
- 
-+	if (GRAPHICS_VER(gt_to_xe(gt)) >= 35)
-+		return -EOPNOTSUPP;
-+
- 	if (!xe_eudebug_is_enabled(vm->xe))
- 		return -EOPNOTSUPP;
- 
 diff --git a/drivers/gpu/drm/xe/xe_exec_queue.c b/drivers/gpu/drm/xe/xe_exec_queue.c
-index 1c2ff3842..b8705369a 100644
+index 546bc182c1d8..f169dc44a266 100644
 --- a/drivers/gpu/drm/xe/xe_exec_queue.c
 +++ b/drivers/gpu/drm/xe/xe_exec_queue.c
-@@ -415,9 +415,13 @@ static int __xe_exec_queue_init(struct xe_exec_queue *q, u32 exec_queue_flags)
+@@ -419,9 +419,13 @@ static int __xe_exec_queue_init(struct xe_exec_queue *q, u32 exec_queue_flags)
  	if (q->flags & EXEC_QUEUE_FLAG_DISABLE_STATE_CACHE_PERF_FIX)
  		flags |= XE_LRC_DISABLE_STATE_CACHE_PERF_FIX;
  
@@ -94,7 +81,7 @@ index 1c2ff3842..b8705369a 100644
  
  	err = q->ops->init(q);
  	if (err)
-@@ -1063,7 +1067,8 @@ static int exec_queue_set_state_cache_perf_fix(struct xe_device *xe, struct xe_e
+@@ -1084,7 +1088,8 @@ static int exec_queue_set_state_cache_perf_fix(struct xe_device *xe, struct xe_e
  static int exec_queue_set_eudebug(struct xe_device *xe, struct xe_exec_queue *q,
  				  u64 value)
  {
@@ -103,8 +90,18 @@ index 1c2ff3842..b8705369a 100644
 +				DRM_XE_EXEC_QUEUE_EUDEBUG_FLAG_PAGEFAULT_ENABLE;
  	struct xe_guc *guc = &q->gt->uc.guc;
  
- 	if (XE_IOCTL_DBG(xe, (q->class != XE_ENGINE_CLASS_RENDER &&
-@@ -1095,6 +1100,9 @@ static int exec_queue_set_eudebug(struct xe_device *xe, struct xe_exec_queue *q,
+ 	if (XE_IOCTL_DBG(xe, !xe_engine_supports_eudebug(q->class)))
+@@ -1115,12 +1120,19 @@ static int exec_queue_set_eudebug(struct xe_device *xe, struct xe_exec_queue *q,
+ 			 !(value & DRM_XE_EXEC_QUEUE_EUDEBUG_FLAG_ENABLE)))
+ 		return -EINVAL;
+ 
++	if (XE_IOCTL_DBG(xe, (value & DRM_XE_EXEC_QUEUE_EUDEBUG_FLAG_PAGEFAULT_ENABLE) &&
++			 !xe_device_eudebug_uses_guc(xe)))
++		return -EOPNOTSUPP;
++
+ 	if (XE_IOCTL_DBG(xe, !xe_eudebug_is_enabled(xe)))
+ 		return -EPERM;
+ 
  	q->eudebug_flags = EXEC_QUEUE_EUDEBUG_FLAG_ENABLE;
  	q->sched_props.preempt_timeout_us = 0;
  
@@ -115,7 +112,7 @@ index 1c2ff3842..b8705369a 100644
  }
  
 diff --git a/drivers/gpu/drm/xe/xe_exec_queue_types.h b/drivers/gpu/drm/xe/xe_exec_queue_types.h
-index aa22611bd..e6d6db3d7 100644
+index 3135e5fdc264..11fb90cc538d 100644
 --- a/drivers/gpu/drm/xe/xe_exec_queue_types.h
 +++ b/drivers/gpu/drm/xe/xe_exec_queue_types.h
 @@ -161,7 +161,8 @@ struct xe_exec_queue {
@@ -129,18 +126,10 @@ index aa22611bd..e6d6db3d7 100644
  
  	union {
 diff --git a/drivers/gpu/drm/xe/xe_lrc.c b/drivers/gpu/drm/xe/xe_lrc.c
-index 6619ac2d4..c03fcc422 100644
+index 217ba41729e6..7fff777d6903 100644
 --- a/drivers/gpu/drm/xe/xe_lrc.c
 +++ b/drivers/gpu/drm/xe/xe_lrc.c
-@@ -1616,6 +1616,7 @@ static int xe_lrc_ctx_init(struct xe_lrc *lrc, struct xe_hw_engine *hwe, struct
- 	if (lrc_to_xe(lrc)->info.has_64bit_timestamp)
- 		xe_lrc_write_ctx_reg(lrc, CTX_TIMESTAMP_UDW, 0);
- 
-+
- 	/*
- 	 * Note: It's possible that this LRC may belong to an exec_queue that is
- 	 * not part of a multi-queue group. That said, it doesn't hurt to set
-@@ -1628,8 +1629,11 @@ static int xe_lrc_ctx_init(struct xe_lrc *lrc, struct xe_hw_engine *hwe, struct
+@@ -1628,8 +1628,12 @@ static int xe_lrc_ctx_init(struct xe_lrc *lrc, struct xe_hw_engine *hwe, struct
  		xe_lrc_write_ctx_reg(lrc, CTX_QUEUE_TIMESTAMP_UDW, 0);
  	}
  
@@ -148,6 +137,7 @@ index 6619ac2d4..c03fcc422 100644
 -		xe_lrc_write_ctx_reg(lrc, CTX_ASID, vm->usm.asid);
 +	if (xe->info.has_asid && vm) {
 +		u32 asid = vm->usm.asid;
++
 +		asid |= init_flags & XE_LRC_CREATE_SUP_TRANS_CATERR ? SUP_TRANS_CATERR : 0;
 +		xe_lrc_write_ctx_reg(lrc, CTX_ASID, asid);
 +	}
@@ -155,23 +145,43 @@ index 6619ac2d4..c03fcc422 100644
  	if (GRAPHICS_VER(xe) >= 20 && hwe->class == XE_ENGINE_CLASS_RENDER)
  		xe_lrc_set_gpgpu_preemption_level(lrc, gt);
 diff --git a/drivers/gpu/drm/xe/xe_lrc.h b/drivers/gpu/drm/xe/xe_lrc.h
-index 7be5e3da8..b065f41a5 100644
+index 7be5e3da8bc8..7bb4aae2deee 100644
 --- a/drivers/gpu/drm/xe/xe_lrc.h
 +++ b/drivers/gpu/drm/xe/xe_lrc.h
-@@ -60,6 +60,8 @@ struct xe_lrc_snapshot {
+@@ -60,6 +60,7 @@ struct xe_lrc_snapshot {
  #define XE_LRC_CREATE_PXP		BIT(1)
  #define XE_LRC_CREATE_USER_CTX		BIT(2)
  #define XE_LRC_DISABLE_STATE_CACHE_PERF_FIX	BIT(3)
 +#define XE_LRC_CREATE_SUP_TRANS_CATERR	BIT(4)
-+
  
  struct xe_lrc *xe_lrc_create(struct xe_hw_engine *hwe, struct xe_vm *vm,
  			     void *replay_state, u32 ring_size, u16 msix_vec, u32 flags);
 diff --git a/include/uapi/drm/xe_drm.h b/include/uapi/drm/xe_drm.h
-index 3b8ee9b21..e2a08e3f4 100644
+index b8fbaed4cd55..f49808793c38 100644
 --- a/include/uapi/drm/xe_drm.h
 +++ b/include/uapi/drm/xe_drm.h
-@@ -1466,6 +1466,7 @@ struct drm_xe_exec_queue_create {
+@@ -1483,7 +1483,8 @@ struct drm_xe_vm_get_property {
+  *  - %DRM_XE_EXEC_QUEUE_SET_PROPERTY_EUDEBUG - Make the queue debuggable
+  *    by an EU debugger. The queue runs in runalone mode (up to Xe3), one engine
+  *    at a time, with a preemption timeout of 0. Fails with -EINVAL unless
+- *    the value is exactly %DRM_XE_EXEC_QUEUE_EUDEBUG_FLAG_ENABLE and the
++ *    the value has %DRM_XE_EXEC_QUEUE_EUDEBUG_FLAG_ENABLE set, optionally
++ *    together with %DRM_XE_EXEC_QUEUE_EUDEBUG_FLAG_PAGEFAULT_ENABLE, and the
+  *    queue is a width 1 render or compute queue on a VM created with
+  *    %DRM_XE_VM_CREATE_FLAG_FAULT_MODE,
+  *    not combined with %DRM_XE_EXEC_QUEUE_SET_PROPERTY_PXP_TYPE or
+@@ -1491,6 +1492,10 @@ struct drm_xe_vm_get_property {
+  *    -EOPNOTSUPP if the kernel is built without CONFIG_DRM_XE_EUDEBUG
+  *    or the GuC does not support debug contexts, and with -EPERM if
+  *    eudebug is not enabled through sysfs.
++ *    %DRM_XE_EXEC_QUEUE_EUDEBUG_FLAG_PAGEFAULT_ENABLE makes an unhandled
++ *    pagefault raise an EU exception reported to the debugger, instead of
++ *    a catastrophic error and engine reset. Fails with -EOPNOTSUPP before
++ *    Xe3p.
+  *
+  * The example below shows how to use &struct drm_xe_exec_queue_create to create
+  * a simple exec_queue (no parallel submission) of class
+@@ -1540,6 +1545,7 @@ struct drm_xe_exec_queue_create {
  #define   DRM_XE_EXEC_QUEUE_SET_DISABLE_STATE_CACHE_PERF_FIX	6
  #define   DRM_XE_EXEC_QUEUE_SET_PROPERTY_EUDEBUG		7
  #define     DRM_XE_EXEC_QUEUE_EUDEBUG_FLAG_ENABLE		(1 << 0)

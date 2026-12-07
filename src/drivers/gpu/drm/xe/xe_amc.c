@@ -4,13 +4,14 @@
  */
 
 #include <linux/delay.h>
-#include <linux/dev_printk.h>
 #include <linux/err.h>
 #include <linux/i2c.h>
 #include <linux/pci_ids.h>
 #include <linux/slab.h>
 #include <linux/string.h>
 #include <linux/workqueue.h>
+
+#include <drm/drm_print.h>
 
 #include "regs/xe_i2c_regs.h"
 
@@ -46,23 +47,22 @@ enum xe_amc_alert {
 	AMC_ALERT_OOB_REQUEST,
 	AMC_ALERT_OOB_RESET,
 	AMC_ALERT_CATERR,
-	AMC_ALERT_NONE = U8_MAX,
 };
 
 static const char * const amc_alert[] = {
 	[AMC_ALERT_UNKNOWN]		= "unknown",
-	[AMC_ALERT_FW_DOWNLOAD]		= "firmware_download",
-	[AMC_ALERT_THERMAL_TRIP]	= "thermal_trip",
-	[AMC_ALERT_OOB_REQUEST]		= "oob_request",
-	[AMC_ALERT_OOB_RESET]		= "oob_reset",
-	[AMC_ALERT_CATERR]		= "catastrophic",
-	[AMC_ALERT_NONE]		= "none",
+	[AMC_ALERT_FW_DOWNLOAD]		= "Firmware Download",
+	[AMC_ALERT_THERMAL_TRIP]	= "Thermal Trip",
+	[AMC_ALERT_OOB_REQUEST]		= "OOB Request",
+	[AMC_ALERT_OOB_RESET]		= "OOB Reset",
+	[AMC_ALERT_CATERR]		= "Catastrophic",
 };
 
 struct xe_amc {
 	struct xe_i2c *i2c;
 	struct work_struct work;
-	u8 alert_reason;
+	enum xe_amc_alert alert_reason;
+	bool alert_seen;
 };
 
 struct amc_header {
@@ -114,37 +114,46 @@ static const struct amc_request amc_get_alert_reason = {
 /**
  * DOC: AMC Alert Reason
  *
- * On Intel Xe platforms, AMC sends an alert notification via an SMBUS interrupt
- * to notify events such as firmware download, thermal trip or a
- * catastrophic error. See enum xe_amc_alert for the full list of reasons.
- * Upon an AMC alert the device is wedged and requires vendor-specific recovery.
+ * Expose the most recent AMC alert reason through device sysfs.
  *
  * See Documentation/ABI/testing/sysfs-driver-intel-xe-amc for the ABI
  * specification.
  */
 
-static ssize_t xe_amc_alert_reason_show(struct device *dev,
-					struct device_attribute *attr, char *buf)
+static enum xe_amc_alert amc_alert_reason(struct xe_amc *amc)
+{
+	return READ_ONCE(amc->alert_reason);
+}
+
+static ssize_t amc_alert_reason_show(struct device *dev,
+				     struct device_attribute *attr, char *buf)
 {
 	struct xe_device *xe = pdev_to_xe_device(to_pci_dev(dev));
 	struct xe_amc *amc = xe->i2c->amc;
+	enum xe_amc_alert alert_reason;
 
-	return sysfs_emit(buf, "%s\n", amc_alert[amc->alert_reason]);
+	/* Pairs with smp_store_release() to make alert_reason visible. */
+	if (!smp_load_acquire(&amc->alert_seen))
+		return sysfs_emit(buf, "none\n");
+
+	alert_reason = amc_alert_reason(amc);
+
+	return sysfs_emit(buf, "%s\n", amc_alert[alert_reason]);
 }
-static DEVICE_ATTR_RO(xe_amc_alert_reason);
+static DEVICE_ATTR_RO(amc_alert_reason);
 
-static void xe_amc_remove_alert_sysfs(struct xe_i2c *i2c)
+static void amc_remove_alert_sysfs(struct xe_i2c *i2c)
 {
 	struct device *dev = i2c->drm_dev;
 
-	device_remove_file(dev, &dev_attr_xe_amc_alert_reason);
+	device_remove_file(dev, &dev_attr_amc_alert_reason);
 }
 
-static int xe_amc_create_alert_sysfs(struct xe_i2c *i2c)
+static int amc_create_alert_sysfs(struct xe_i2c *i2c)
 {
 	struct device *dev = i2c->drm_dev;
 
-	return device_create_file(dev, &dev_attr_xe_amc_alert_reason);
+	return device_create_file(dev, &dev_attr_amc_alert_reason);
 }
 
 static void xe_amc_work(struct work_struct *work)
@@ -155,6 +164,8 @@ static void xe_amc_work(struct work_struct *work)
 	u8 alert_reason = AMC_ALERT_UNKNOWN;
 	struct amc_response response;
 	struct i2c_client *client;
+	const char *alert_str;
+	unsigned long recovery = 0;
 	int ret;
 
 	xe_pm_runtime_get(xe);
@@ -199,25 +210,35 @@ static void xe_amc_work(struct work_struct *work)
 out_reassert_interrupt:
 	xe_mmio_rmw32(amc->i2c->mmio, I2C_CONFIG_CMD, PCI_COMMAND_INTX_DISABLE, 0);
 
+	WRITE_ONCE(amc->alert_reason, alert_reason < ARRAY_SIZE(amc_alert) ?
+		   alert_reason : AMC_ALERT_UNKNOWN);
+	/* Publish alert_reason to readers using smp_load_acquire(). */
+	smp_store_release(&amc->alert_seen, true);
+
 	switch (alert_reason) {
 	case AMC_ALERT_FW_DOWNLOAD:
-	case AMC_ALERT_THERMAL_TRIP:
-	case AMC_ALERT_OOB_REQUEST:
+		alert_str = amc_alert[alert_reason];
+		recovery = DRM_WEDGE_RECOVERY_VENDOR;
+		break;
 	case AMC_ALERT_OOB_RESET:
-	case AMC_ALERT_CATERR: {
-		struct xe_device *xe = i2c_client_to_xe_device(client);
-
-		dev_warn(amc->i2c->drm_dev,
-			 "AMC Alert: %s (%u)\n", amc_alert[alert_reason], alert_reason);
-		amc->alert_reason = alert_reason;
-		xe_wedge_declare(xe, DRM_WEDGE_RECOVERY_VENDOR);
+		alert_str = amc_alert[alert_reason];
+		recovery = DRM_WEDGE_RECOVERY_REBIND | DRM_WEDGE_RECOVERY_BUS_RESET;
 		break;
-	}
+	case AMC_ALERT_CATERR:
+	case AMC_ALERT_OOB_REQUEST:
+	case AMC_ALERT_THERMAL_TRIP:
+		alert_str = amc_alert[alert_reason];
+		recovery = DRM_WEDGE_RECOVERY_COLD_RESET;
+		break;
 	default:
-		amc->alert_reason = AMC_ALERT_UNKNOWN;
-		dev_warn(amc->i2c->drm_dev, "AMC Alert: unknown (%u)\n", alert_reason);
+		alert_str = amc_alert[AMC_ALERT_UNKNOWN];
 		break;
 	}
+
+	drm_warn(&xe->drm, "AMC Alert: %s (%u)\n", alert_str, alert_reason);
+
+	if (recovery)
+		xe_wedge_declare(xe, recovery);
 
 	xe_pm_runtime_put(xe);
 }
@@ -240,8 +261,7 @@ int xe_amc_init(struct xe_i2c *i2c)
 	i2c->amc = amc;
 	amc->i2c = i2c;
 
-	amc->alert_reason = AMC_ALERT_NONE;
-	ret = xe_amc_create_alert_sysfs(i2c);
+	ret = amc_create_alert_sysfs(i2c);
 	if (ret) {
 		kfree(i2c->amc);
 		i2c->amc = NULL;
@@ -253,7 +273,7 @@ int xe_amc_init(struct xe_i2c *i2c)
 void xe_amc_exit(struct xe_i2c *i2c)
 {
 	if (i2c->amc) {
-		xe_amc_remove_alert_sysfs(i2c);
+		amc_remove_alert_sysfs(i2c);
 		cancel_work_sync(&i2c->amc->work);
 		kfree(i2c->amc);
 		i2c->amc = NULL;

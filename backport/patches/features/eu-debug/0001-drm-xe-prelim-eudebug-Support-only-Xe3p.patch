@@ -1,0 +1,80 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Maciej Patelczyk <maciej.patelczyk@intel.com>
+Date: Thu, 19 Nov 2026 13:40:32 +0100
+Subject: [PATCH] drm/xe/prelim/eudebug: Support only Xe3p
+
+Refuse EU Debug connection if platform is not Xe3p.
+Return not supported error code.
+
+Do not set eudebug up before Xe3p either: mark it not supported at
+init, as on an SR-IOV VF, so the prelim_enable_eudebug sysfs attribute
+is not created and eudebug cannot be enabled.
+
+Signed-off-by: Maciej Patelczyk <maciej.patelczyk@intel.com>
+(cherry-picked from commit 6f7de24f966531cb2ec7c8bbc61980a73d59ebc1 eudebug-v11-xe3p-prelim)
+Signed-off-by: Kanaka Raju Nayana <kanaka.raju.nayana@intel.com>
+---
+ .../ABI/testing/sysfs-driver-intel-xe-eudebug          |  2 +-
+ drivers/gpu/drm/xe/tests/xe_eudebug_test.c             |  5 ++++-
+ drivers/gpu/drm/xe/xe_eudebug.c                        | 10 ++++++++++
+ 3 files changed, 15 insertions(+), 2 deletions(-)
+
+diff --git a/Documentation/ABI/testing/sysfs-driver-intel-xe-eudebug b/Documentation/ABI/testing/sysfs-driver-intel-xe-eudebug
+index 7706c86e0e21..41164fb793fa 100644
+--- a/Documentation/ABI/testing/sysfs-driver-intel-xe-eudebug
++++ b/Documentation/ABI/testing/sysfs-driver-intel-xe-eudebug
+@@ -56,6 +56,6 @@ Description:	RW. Controls whether the EU debugger interface is armed for
+ 		time. If probe could not set it up, the attribute is absent
+ 		and the connect ioctl fails with -EOPNOTSUPP.
+ 
+-		On an SR-IOV VF the attribute is absent. On a PF, writing 1
++		Before Xe3p, and on an SR-IOV VF, the attribute is absent. On a PF, writing 1
+ 		while VFs are enabled fails with -EBUSY, and while the
+ 		interface is enabled enabling VFs fails with -EPERM.
+diff --git a/drivers/gpu/drm/xe/tests/xe_eudebug_test.c b/drivers/gpu/drm/xe/tests/xe_eudebug_test.c
+index 4364e5d3e80b..cbd4afe9a0d9 100644
+--- a/drivers/gpu/drm/xe/tests/xe_eudebug_test.c
++++ b/drivers/gpu/drm/xe/tests/xe_eudebug_test.c
+@@ -172,7 +172,10 @@ static void toggle_reg(struct kunit *test)
+ 	scoped_guard(mutex, &xe->eudebug.lock)
+ 		supported = xe->eudebug.cap_state != XE_EUDEBUG_CAP_NOT_SUPPORTED;
+ 
+-	/* Covers an SR-IOV VF too, prelim_xe_eudebug_init() marks one unsupported */
++	/*
++	 * Covers an SR-IOV VF and pre-Xe3p too, prelim_xe_eudebug_init() marks
++	 * them unsupported
++	 */
+ 	if (!supported)
+ 		kunit_skip(test, "eudebug not supported\n");
+ 
+diff --git a/drivers/gpu/drm/xe/xe_eudebug.c b/drivers/gpu/drm/xe/xe_eudebug.c
+index df2eb9278fa8..65308038780e 100644
+--- a/drivers/gpu/drm/xe/xe_eudebug.c
++++ b/drivers/gpu/drm/xe/xe_eudebug.c
+@@ -3206,6 +3206,12 @@ void prelim_xe_eudebug_init(struct xe_device *xe)
+ 		goto out_not_supported;
+ 	}
+ 
++	/* This code is only for Xe3p, leave the sysfs knob out before */
++	if (!xe_device_eudebug_uses_guc(xe)) {
++		drm_dbg(&xe->drm, "eudebug not available before Xe3p\n");
++		goto out_not_supported;
++	}
++
+ 	wq = alloc_workqueue("xe-eudebug", WQ_UNBOUND, 0);
+ 	if (!wq) {
+ 		err = -ENOMEM;
+@@ -3386,6 +3392,10 @@ int prelim_v2_xe_eudebug_connect_ioctl(struct drm_device *dev,
+ 	struct xe_device *xe = to_xe_device(dev);
+ 	struct prelim_v2_drm_xe_eudebug_connect * const param = data;
+ 
++	/* This code is only for Xe3p */
++	if (!xe_device_eudebug_uses_guc(xe))
++		return -EOPNOTSUPP;
++
+ 	return xe_eudebug_connect(xe, file, param);
+ }
+ 
+-- 
+2.43.0
+

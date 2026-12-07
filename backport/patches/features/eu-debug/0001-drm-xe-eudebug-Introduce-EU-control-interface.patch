@@ -3,12 +3,13 @@ From: Dominik Grzegorzek <dominik.grzegorzek@intel.com>
 Date: Wed, 2 Aug 2023 12:27:19 +0200
 Subject: [PATCH] drm/xe/eudebug: Introduce EU control interface
 
-Introduce EU control functionality, which allows EU debugger
+Introduce EU control functionality, which allows the EU debugger
 to interrupt, resume, and inform about the current state of
 EU threads during execution. Provide an abstraction layer,
-so in the future guc will only need to provide appropriate callbacks.
+so that in the future the GuC will only need to provide appropriate
+callbacks.
 
-Based on implementation created by authors and other folks within
+Based on an implementation created by the authors and others in the
 i915 driver.
 
 v2: - checkpatch (Maciej)
@@ -16,129 +17,769 @@ v2: - checkpatch (Maciej)
     - checkpatch (Tilak)
     - 32bit fixes (Andrzej, Mika)
     - find_resource_get for client (Mika)
-
 v3: - fw ref (Mika)
     - attention register naming
-
 v4: - fused off handling (Dominik)
+    - squash xe3 parts and ptl attentions (Mika)
+v5: - s/ioctl_lock/exec_queue.lock to avoid wrong lock order (Mika)
+v6: - require seqno MBZ (Mika)
+v7: - error return consistency (Mika)
+v8: - consolidate boilerplate and lrc sanity check (Mika)
+v9: - keep FEE when setting FEH, user_arg reserved (Sashiko)
+v10: - take runtime pm for hw access (Sashiko)
+     - gate sriov (Sashiko)
+     - more careful logging (Sashiko)
+     - proper teardown if no runtime active
+     - don't warn on wrong context (Claude)
+     - documentation fixes (Claude)
+     - byte size iter size check for safety (Claude)
+v11: - interrupt on the engine the queue runs on (Sashiko)
+v12: - don't reset media gts on enable (review-prompts)
+v13: - no -EBUSY on discovery, OA reads cap_state under its gt_lock (Mika)
 
 Signed-off-by: Dominik Grzegorzek <dominik.grzegorzek@intel.com>
 Signed-off-by: Maciej Patelczyk <maciej.patelczyk@intel.com>
+Signed-off-by: Christoph Manszewski <christoph.manszewski@intel.com>
 Signed-off-by: Mika Kuoppala <mika.kuoppala@linux.intel.com>
-Reviewed-by: Maciej Patelczyk <maciej.patelczyk@intel.com>
-(cherry-picked from commit 44a1dbd3589bf7def34ec81bcc790150d78c34d4 eudebug-v3-xe3p-prelim)
-Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
+(cherry-picked from commit a2b263f9d3ab4c562172c1841be1d00431c042e7 eudebug-v11-xe3p-prelim)
+Signed-off-by: Kanaka Raju Nayana <kanaka.raju.nayana@intel.com>
 ---
- drivers/gpu/drm/xe/regs/xe_gt_regs.h  |   2 +
- drivers/gpu/drm/xe/xe_eudebug.c       | 536 +++++++++++++++++++++++++++++++++-
- drivers/gpu/drm/xe/xe_eudebug_types.h |  24 ++
- drivers/gpu/drm/xe/xe_gt_debug.c      |  46 ++-
- drivers/gpu/drm/xe/xe_gt_debug.h      |   7 +
- include/uapi/drm/xe_drm_eudebug.h     |  21 +-
- 6 files changed, 607 insertions(+), 29 deletions(-)
+ .../ABI/testing/sysfs-driver-intel-xe-eudebug |   9 +
+ Documentation/gpu/xe/xe_eudebug.rst           |   6 +
+ drivers/gpu/drm/xe/regs/xe_engine_regs.h      |   1 +
+ drivers/gpu/drm/xe/xe_device_types.h          |   5 +-
+ drivers/gpu/drm/xe/xe_eudebug.c               | 165 +++-
+ drivers/gpu/drm/xe/xe_eudebug.h               |   5 +
+ drivers/gpu/drm/xe/xe_eudebug_hw.c            | 793 ++++++++++++++++++
+ drivers/gpu/drm/xe/xe_eudebug_hw.h            |   7 +
+ drivers/gpu/drm/xe/xe_eudebug_types.h         |  25 +
+ drivers/gpu/drm/xe/xe_oa.c                    |  60 ++
+ drivers/gpu/drm/xe/xe_oa.h                    |   1 +
+ include/uapi/drm/xe_drm_eudebug.h             |  68 ++
+ 12 files changed, 1142 insertions(+), 3 deletions(-)
 
-diff --git a/drivers/gpu/drm/xe/regs/xe_gt_regs.h b/drivers/gpu/drm/xe/regs/xe_gt_regs.h
-index 86df418ff..d6d8b67e0 100644
---- a/drivers/gpu/drm/xe/regs/xe_gt_regs.h
-+++ b/drivers/gpu/drm/xe/regs/xe_gt_regs.h
-@@ -539,6 +539,8 @@
- #define   THREAD_EX_ARB_MODE			REG_GENMASK(3, 2)
- #define   THREAD_EX_ARB_MODE_RR_AFTER_DEP	REG_FIELD_PREP(THREAD_EX_ARB_MODE, 0x2)
+diff --git a/Documentation/ABI/testing/sysfs-driver-intel-xe-eudebug b/Documentation/ABI/testing/sysfs-driver-intel-xe-eudebug
+index 237dea4c6699..fec47a40144a 100644
+--- a/Documentation/ABI/testing/sysfs-driver-intel-xe-eudebug
++++ b/Documentation/ABI/testing/sysfs-driver-intel-xe-eudebug
+@@ -15,6 +15,15 @@ Description:	RW. Controls whether the EU debugger interface is armed for
+ 		Writing 0 while any debugger connection is still attached,
+ 		or any debuggable exec queue still exists, fails with -EBUSY.
  
-+#define EU_ATT_CLR(i)				XE_REG_MCR(0xe490 + (i) * 4)
++		Changing the setting resets each gt that has render or
++		compute engines, so that the debug registers take effect.
++		Exec queues with jobs in flight on that gt are banned by the
++		reset.
 +
- #define ROW_CHICKEN3				XE_REG_MCR(0xe49c, XE_REG_OPTION_MASKED)
- #define   XE2_EUPEND_CHK_FLUSH_DIS		REG_BIT(14)
- #define   DIS_EU_GRF_POISON_TO_LSC		REG_BIT(13)
++		Writing 1 while an OA stream is open fails with -EBUSY, and
++		while the interface is enabled opening an OA stream fails
++		with -EBUSY.
++
+ 		Once enabled, connecting needs no privilege beyond access to
+ 		the render node: a client may attach to any DRM file it holds
+ 		a descriptor for, including its own. Any such client can
+diff --git a/Documentation/gpu/xe/xe_eudebug.rst b/Documentation/gpu/xe/xe_eudebug.rst
+index bf5d1f0ce0a0..b5aed372f4d7 100644
+--- a/Documentation/gpu/xe/xe_eudebug.rst
++++ b/Documentation/gpu/xe/xe_eudebug.rst
+@@ -89,3 +89,9 @@ VM Access
+ 
+ .. kernel-doc:: include/uapi/drm/xe_drm_eudebug.h
+    :identifiers: drm_xe_eudebug_vm_open
++
++EU/HW Control
++=============
++
++.. kernel-doc:: include/uapi/drm/xe_drm_eudebug.h
++   :identifiers: drm_xe_eudebug_eu_control
+diff --git a/drivers/gpu/drm/xe/regs/xe_engine_regs.h b/drivers/gpu/drm/xe/regs/xe_engine_regs.h
+index aaec9d02b986..9cee40460de9 100644
+--- a/drivers/gpu/drm/xe/regs/xe_engine_regs.h
++++ b/drivers/gpu/drm/xe/regs/xe_engine_regs.h
+@@ -171,6 +171,7 @@
+ #define   IDLE_DELAY				REG_GENMASK(20, 0)
+ 
+ #define RING_CURRENT_LRCA(base)			XE_REG((base) + 0x240)
++#define   CURRENT_LRCA_VALID			REG_BIT(0)
+ 
+ #define RING_CONTEXT_CONTROL(base)		XE_REG((base) + 0x244, XE_REG_OPTION_MASKED)
+ #define	  CTX_CTRL_PXP_ENABLE			REG_BIT(10)
+diff --git a/drivers/gpu/drm/xe/xe_device_types.h b/drivers/gpu/drm/xe/xe_device_types.h
+index dfdfb645bf32..79da9f04bc86 100644
+--- a/drivers/gpu/drm/xe/xe_device_types.h
++++ b/drivers/gpu/drm/xe/xe_device_types.h
+@@ -622,8 +622,9 @@ struct xe_device {
+ 		u64 session_count;
+ 
+ 		/**
+-		 * @eudebug.cap_state: eudebug capability state, protected by
+-		 * @eudebug.lock
++		 * @eudebug.cap_state: eudebug capability state. Written
++		 * under @eudebug.lock and the OA gt_lock of every gt, read
++		 * under either, see set_cap_state()
+ 		 */
+ 		enum xe_eudebug_cap_state cap_state;
+ 
 diff --git a/drivers/gpu/drm/xe/xe_eudebug.c b/drivers/gpu/drm/xe/xe_eudebug.c
-index c77fca53e..16eb2c9d8 100644
+index 9a2b9645584f..cc3c3397d2a2 100644
 --- a/drivers/gpu/drm/xe/xe_eudebug.c
 +++ b/drivers/gpu/drm/xe/xe_eudebug.c
-@@ -23,6 +23,7 @@
- #include "xe_force_wake.h"
- #include "xe_gt.h"
- #include "xe_gt_debug.h"
-+#include "xe_gt_mcr.h"
+@@ -17,11 +17,16 @@
+ #include "xe_debug_data_types.h"
+ #include "xe_device.h"
+ #include "xe_eudebug.h"
++#include "xe_eudebug_hw.h"
+ #include "xe_eudebug_types.h"
+ #include "xe_eudebug_vm.h"
+ #include "xe_exec_queue.h"
++#include "xe_gt.h"
++#include "xe_guc_submit.h"
  #include "xe_hw_engine.h"
+ #include "xe_macros.h"
++#include "xe_oa.h"
++#include "xe_pm.h"
+ #include "xe_sriov_pf.h"
+ #include "xe_sync.h"
+ #include "xe_vm.h"
+@@ -553,12 +558,32 @@ static int event_fifo_pending(struct xe_eudebug *d,
+ 	return 0;
+ }
+ 
+-/* Read and written under xe->eudebug.lock, see @eudebug.cap_state */
++/*
++ * xe_oa_stream_open_ioctl_locked() checks the state under the OA gt_lock,
++ * where it cannot take xe->eudebug.lock: __xe_eudebug_enable() calls into
++ * OA with that held. So write it under both, and either is enough to read
++ * it.
++ */
+ static void set_cap_state(struct xe_device *xe, enum xe_eudebug_cap_state state)
+ {
++	struct xe_gt *gt;
++	u8 id;
++
+ 	lockdep_assert_held(&xe->eudebug.lock);
+ 
++	/* Without OA the gt_locks are not even initialized */
++	if (!xe->oa.xe) {
++		xe->eudebug.cap_state = state;
++		return;
++	}
++
++	for_each_gt(gt, xe, id)
++		mutex_lock_nested(&gt->oa.gt_lock, id);
++
+ 	xe->eudebug.cap_state = state;
++
++	for_each_gt(gt, xe, id)
++		mutex_unlock(&gt->oa.gt_lock);
+ }
+ 
+ static bool __xe_eudebug_is_enabled(struct xe_device *xe)
+@@ -575,6 +600,19 @@ bool xe_eudebug_is_enabled(struct xe_device *xe)
+ 	return __xe_eudebug_is_enabled(xe);
+ }
+ 
++/**
++ * xe_eudebug_is_enabled_oa - xe_eudebug_is_enabled() for OA
++ * @gt: the gt whose OA gt_lock the caller holds
++ *
++ * Return: true if eudebug is enabled, see set_cap_state()
++ */
++bool xe_eudebug_is_enabled_oa(struct xe_gt *gt)
++{
++	lockdep_assert_held(&gt->oa.gt_lock);
++
++	return gt_to_xe(gt)->eudebug.cap_state == XE_EUDEBUG_CAP_ENABLED;
++}
++
+ static struct xe_eudebug *
+ __xe_eudebug_get(struct xe_file *xef)
+ {
+@@ -898,6 +936,42 @@ struct xe_vm *xe_eudebug_vm_get(struct xe_eudebug *d, u32 id)
+ 	return vm;
+ }
+ 
++/*
++ * The map keys queues by pointer without holding a reference. While
++ * attached, a destroy removes the handle ahead of the final put, and a
++ * detach clears the map in the same critical section that detaches us, so
++ * a handle found under the lock is never stale.
++ */
++struct xe_exec_queue *xe_eudebug_exec_queue_get(struct xe_eudebug *d, u32 id)
++{
++	struct xe_eudebug_resource *r =
++		resource_from_type(d, XE_EUDEBUG_RES_TYPE_EXEC_QUEUE);
++	struct xe_exec_queue *eq;
++
++	guard(mutex)(&d->lock);
++
++	if (__xe_eudebug_is_detached(d))
++		return ERR_PTR(-ENOTCONN);
++
++	eq = find_resource__unlocked(r, id);
++	if (eq)
++		xe_exec_queue_get(eq);
++
++	return eq ?: ERR_PTR(-EINVAL);
++}
++
++struct xe_lrc *xe_eudebug_find_lrc(struct xe_eudebug *d, u32 id)
++{
++	struct xe_eudebug_resource *r = resource_from_type(d, XE_EUDEBUG_RES_TYPE_LRC);
++	struct xe_lrc *lrc;
++
++	mutex_lock(&d->lock);
++	lrc = find_resource__unlocked(r, id);
++	mutex_unlock(&d->lock);
++
++	return lrc;
++}
++
+ static struct drm_xe_eudebug_event *
+ xe_eudebug_prepare_event(struct xe_eudebug *d, u16 type, u64 seqno, u16 flags,
+ 			 u32 len)
+@@ -2119,6 +2193,10 @@ static long xe_eudebug_ioctl(struct file *file,
+ 		ret = xe_eudebug_vm_open_ioctl(d, arg);
+ 		eu_dbg(d, "ioctl cmd=VM_OPEN ret=%ld\n", ret);
+ 		break;
++	case DRM_XE_EUDEBUG_IOCTL_EU_CONTROL:
++		ret = xe_eudebug_eu_control(d, arg);
++		eu_dbg(d, "ioctl cmd=EU_CONTROL ret=%ld\n", ret);
++		break;
+ 	default:
+ 		ret = -ENOTTY;
+ 	}
+@@ -2243,6 +2321,8 @@ xe_eudebug_connect(struct xe_device *xe,
+ 		goto err_fd;
+ 	}
+ 
++	xe_eudebug_hw_init(d);
++
+ 	eu_dbg(d, "connected session %llu", d->session);
+ 
+ 	drm_dev_get(&xe->drm);
+@@ -2276,10 +2356,63 @@ void xe_eudebug_file_close(struct xe_file *xef)
+ 	up_write(&xef->eudebug.ioctl_lock);
+ }
+ 
++struct eudebug_hw_update {
++	struct work_struct work;
++	struct xe_gt *gt;
++	bool enable;
++};
++
++static void eudebug_hw_update_work(struct work_struct *w)
++{
++	struct eudebug_hw_update *u = container_of(w, typeof(*u), work);
++	struct xe_gt *gt = u->gt;
++	int i;
++
++	for (i = 0; i < ARRAY_SIZE(gt->hw_engines); i++) {
++		if (!(gt->info.engine_mask & BIT(i)))
++			continue;
++
++		xe_eudebug_init_hw_engine(&gt->hw_engines[i], u->enable);
++	}
++
++	/*
++	 * If a reset is already pending this does not queue another one,
++	 * but that reset is queued behind us and applies the new state.
++	 */
++	xe_gt_reset_async(gt);
++}
++
++/*
++ * The new state only reaches the hardware through a reset applying
++ * hwe->reg_sr. Update the lists from gt->ordered_wq, which is where
++ * gt_reset_worker() runs, so that no reset can be walking them meanwhile,
++ * and so that a reset already in flight, which would make
++ * xe_gt_reset_async() a no-op, has either finished before the update or
++ * runs after it. Such a reset may not have queued its worker yet, so
++ * wait for the GuC to be restarted rather than only flushing the worker.
++ */
++static void eudebug_hw_update(struct xe_gt *gt, bool enable)
++{
++	struct eudebug_hw_update u = {
++		.gt = gt,
++		.enable = enable,
++	};
++
++	INIT_WORK_ONSTACK(&u.work, eudebug_hw_update_work);
++	queue_work(gt->ordered_wq, &u.work);
++	flush_work(&u.work);
++	destroy_work_on_stack(&u.work);
++
++	flush_work(&gt->reset.worker);
++	xe_guc_submit_reset_wait(&gt->uc.guc);
++}
++
+ static int __xe_eudebug_enable(struct xe_device *xe, bool enable,
+ 			       bool *end_lockdown)
+ {
++	struct xe_gt *gt;
+ 	int ret;
++	u8 id;
+ 
+ 	guard(mutex)(&xe->eudebug.lock);
+ 
+@@ -2308,6 +2441,36 @@ static int __xe_eudebug_enable(struct xe_device *xe, bool enable,
+ 		}
+ 	}
+ 
++	/*
++	 * eudebug and OA are mutually exclusive: both own EU state, see
++	 * xe_oa_stream_open_ioctl_locked(). Publish the new state before
++	 * looking for streams, and take it back if one is found. An OA open
++	 * racing this is then either seen here, because it took the gt_lock
++	 * first and published its stream, or sees eudebug enabled under that
++	 * same lock and is refused.
++	 */
++	if (enable) {
++		set_cap_state(xe, XE_EUDEBUG_CAP_ENABLED);
++		if (xe_oa_stream_active(xe)) {
++			set_cap_state(xe, XE_EUDEBUG_CAP_DISABLED);
++			/* Nothing was started that the lockdown has to outlive */
++			if (IS_SRIOV_PF(xe))
++				xe_sriov_pf_end_lockdown(xe);
++			drm_dbg(&xe->drm, "Can't enable eudebug: OA stream is open\n");
++			return -EBUSY;
++		}
++	}
++
++	xe_pm_runtime_get(xe);
++	for_each_gt(gt, xe, id) {
++		/* No engine there to program, so no reason to reset it */
++		if (xe_gt_is_media_type(gt))
++			continue;
++
++		eudebug_hw_update(gt, enable);
++	}
++	xe_pm_runtime_put(xe);
++
+ 	set_cap_state(xe, enable ?
+ 		      XE_EUDEBUG_CAP_ENABLED : XE_EUDEBUG_CAP_DISABLED);
+ 
+diff --git a/drivers/gpu/drm/xe/xe_eudebug.h b/drivers/gpu/drm/xe/xe_eudebug.h
+index ce61537a596e..11a40bc33e6e 100644
+--- a/drivers/gpu/drm/xe/xe_eudebug.h
++++ b/drivers/gpu/drm/xe/xe_eudebug.h
+@@ -14,6 +14,7 @@ struct drm_file;
+ struct xe_debug_data;
+ struct xe_device;
+ struct xe_file;
++struct xe_gt;
+ struct xe_vm;
+ struct xe_exec_queue;
+ struct xe_vma;
+@@ -53,6 +54,7 @@ int xe_eudebug_connect_ioctl(struct drm_device *dev,
+ void xe_eudebug_init(struct xe_device *xe);
+ void xe_eudebug_init_early(struct xe_device *xe);
+ bool xe_eudebug_is_enabled(struct xe_device *xe);
++bool xe_eudebug_is_enabled_oa(struct xe_gt *gt);
+ 
+ int xe_eudebug_track_exec_queue(struct xe_exec_queue *q);
+ void xe_eudebug_untrack_exec_queue(struct xe_exec_queue *q);
+@@ -70,6 +72,8 @@ struct xe_vm *xe_eudebug_vm_get(struct xe_eudebug *d, u32 vm_id);
+ 
+ void xe_eudebug_exec_queue_create(struct xe_file *xef, struct xe_exec_queue *q);
+ void xe_eudebug_exec_queue_destroy(struct xe_file *xef, struct xe_exec_queue *q);
++struct xe_exec_queue *xe_eudebug_exec_queue_get(struct xe_eudebug *d, u32 id);
++struct xe_lrc *xe_eudebug_find_lrc(struct xe_eudebug *d, u32 id);
+ 
+ void xe_eudebug_vm_bind_execute(struct xe_vm *vm, struct xe_vma_ops *ops);
+ 
+@@ -86,6 +90,7 @@ static inline int xe_eudebug_connect_ioctl(struct drm_device *dev,
+ static inline void xe_eudebug_init(struct xe_device *xe) { }
+ static inline void xe_eudebug_init_early(struct xe_device *xe) { }
+ static inline bool xe_eudebug_is_enabled(struct xe_device *xe) { return false; }
++static inline bool xe_eudebug_is_enabled_oa(struct xe_gt *gt) { return false; }
+ static inline int xe_eudebug_track_exec_queue(struct xe_exec_queue *q) { return 0; }
+ static inline void xe_eudebug_untrack_exec_queue(struct xe_exec_queue *q) { }
+ 
+diff --git a/drivers/gpu/drm/xe/xe_eudebug_hw.c b/drivers/gpu/drm/xe/xe_eudebug_hw.c
+index 7388facfe0a5..ec0584acc383 100644
+--- a/drivers/gpu/drm/xe/xe_eudebug_hw.c
++++ b/drivers/gpu/drm/xe/xe_eudebug_hw.c
+@@ -7,6 +7,8 @@
+ 
+ #include <linux/delay.h>
+ #include <linux/pm_runtime.h>
++
++#include <drm/drm_drv.h>
+ #include <generated/xe_wa_oob.h>
+ 
+ #include "regs/xe_gt_regs.h"
+@@ -24,9 +26,12 @@
  #include "xe_lrc.h"
  #include "xe_macros.h"
-@@ -599,6 +600,64 @@ static int find_handle(struct xe_eudebug_resources *res,
- 	return id;
- }
+ #include "xe_mmio.h"
++#include "xe_pm.h"
+ #include "xe_reg_sr.h"
+ #include "xe_rtp.h"
++#include "xe_vm.h"
+ #include "xe_wa.h"
++#include "xe_wedge.h"
  
-+static void *find_resource__unlocked(struct xe_eudebug_resources *res,
-+				     const int type,
-+				     const u32 id)
-+{
-+	struct xe_eudebug_resource *r;
-+	struct xe_eudebug_handle *h;
-+
-+	r = resource_from_type(res, type);
-+	h = xa_load(&r->xa, id);
-+
-+	return h ? (void *)(uintptr_t)h->key : NULL;
-+}
-+
-+static void *find_resource(struct xe_eudebug_resources *res,
-+			   const int type,
-+			   const u32 id)
-+{
-+	void *p;
-+
-+	mutex_lock(&res->lock);
-+	p =  find_resource__unlocked(res, type, id);
-+	mutex_unlock(&res->lock);
-+
-+	return p;
-+}
-+
-+static struct xe_file *find_client_get(struct xe_eudebug *d, const u32 id)
-+{
-+	struct xe_file *xef;
-+
-+	mutex_lock(&d->res->lock);
-+	xef = find_resource__unlocked(d->res, XE_EUDEBUG_RES_TYPE_CLIENT, id);
-+	if (xef)
-+		xe_file_get(xef);
-+	mutex_unlock(&d->res->lock);
-+
-+	return xef;
-+}
-+
-+static struct xe_exec_queue *find_exec_queue_get(struct xe_eudebug *d,
-+						 u32 id)
-+{
-+	struct xe_exec_queue *q;
-+
-+	mutex_lock(&d->res->lock);
-+	q = find_resource__unlocked(d->res, XE_EUDEBUG_RES_TYPE_EXEC_QUEUE, id);
-+	if (q)
-+		xe_exec_queue_get(q);
-+	mutex_unlock(&d->res->lock);
-+
-+	return q;
-+}
-+
-+static struct xe_lrc *find_lrc(struct xe_eudebug *d, const u32 id)
-+{
-+	return find_resource(d->res, XE_EUDEBUG_RES_TYPE_LRC, id);
-+}
-+
- static int _xe_eudebug_add_handle(struct xe_eudebug *d,
- 				  int type,
- 				  void *p,
-@@ -863,6 +922,194 @@ static long xe_eudebug_read_event(struct xe_eudebug *d,
- 	return ret;
+ static void add_sr_entry(struct xe_hw_engine *hwe,
+ 			 struct xe_reg_mcr mcr_reg,
+@@ -69,3 +74,791 @@ void xe_eudebug_init_hw_engine(struct xe_hw_engine *hwe, bool enable)
+ 		add_sr_entry(hwe, TD_CTL,
+ 			     TD_CTL_GLOBAL_DEBUG_ENABLE, enable);
  }
- 
-+static void attention_scan_cancel(struct xe_device *xe)
++
++static int read_hw_lrca_fw(struct xe_hw_engine *hwe, u32 *lrc_hw)
 +{
-+	cancel_delayed_work_sync(&xe->eudebug.attention_scan);
++	u32 lrc_reg;
++
++	lrc_reg = xe_hw_engine_mmio_read32(hwe, RING_CURRENT_LRCA(0));
++
++	if (!(lrc_reg & CURRENT_LRCA_VALID))
++		return -ENOENT;
++
++	*lrc_hw = lrc_reg & GENMASK(31, 12);
++
++	return 0;
 +}
 +
-+static void attention_scan_flush(struct xe_device *xe)
++static int read_hw_lrca(struct xe_hw_engine *hwe, u32 *lrc_hw)
 +{
-+	mod_delayed_work(system_wq, &xe->eudebug.attention_scan, 0);
++	unsigned int fw_ref;
++	int ret;
++
++	fw_ref = xe_force_wake_get(gt_to_fw(hwe->gt), hwe->domain);
++	if (!fw_ref)
++		return -ETIMEDOUT;
++
++	ret = read_hw_lrca_fw(hwe, lrc_hw);
++
++	xe_force_wake_put(gt_to_fw(hwe->gt), fw_ref);
++
++	return ret;
++}
++
++static bool lrca_equals(u32 a, u32 b)
++{
++	return (a & GENMASK(31, 12)) == (b & GENMASK(31, 12));
++}
++
++static int match_exec_queue_lrca(struct xe_exec_queue *q, u32 lrc_hw)
++{
++	int i;
++
++	for (i = 0; i < q->width; i++)
++		if (lrca_equals(lower_32_bits(xe_lrc_descriptor(q->lrc[i])), lrc_hw))
++			return i;
++
++	return -1;
++}
++
++static int rcu_debug1_engine_index(const struct xe_hw_engine * const hwe)
++{
++	if (hwe->class == XE_ENGINE_CLASS_RENDER) {
++		XE_WARN_ON(hwe->instance);
++		return 0;
++	}
++
++	XE_WARN_ON(hwe->instance > 3);
++
++	return hwe->instance + 1;
++}
++
++static u32 engine_status_xe1(const struct xe_hw_engine * const hwe,
++			     u32 rcu_debug1)
++{
++	const unsigned int first = 7;
++	const unsigned int incr = 3;
++	const unsigned int i = rcu_debug1_engine_index(hwe);
++	const unsigned int shift = first + (i * incr);
++
++	return (rcu_debug1 >> shift) & RCU_DEBUG_1_ENGINE_STATUS;
++}
++
++static u32 engine_status_xe2(const struct xe_hw_engine * const hwe,
++			     u32 rcu_debug1)
++{
++	const unsigned int first = 7;
++	const unsigned int incr = 4;
++	const unsigned int i = rcu_debug1_engine_index(hwe);
++	const unsigned int shift = first + (i * incr);
++
++	return (rcu_debug1 >> shift) & RCU_DEBUG_1_ENGINE_STATUS;
++}
++
++static u32 engine_status_xe3(const struct xe_hw_engine * const hwe,
++			     u32 rcu_debug1)
++{
++	const unsigned int first = 6;
++	const unsigned int incr = 4;
++	const unsigned int i = rcu_debug1_engine_index(hwe);
++	const unsigned int shift = first + (i * incr);
++
++	return (rcu_debug1 >> shift) & RCU_DEBUG_1_ENGINE_STATUS;
++}
++
++static u32 engine_status(const struct xe_hw_engine * const hwe,
++			 u32 rcu_debug1)
++{
++	u32 status = 0;
++
++	if (GRAPHICS_VER(gt_to_xe(hwe->gt)) < 20)
++		status = engine_status_xe1(hwe, rcu_debug1);
++	else if (GRAPHICS_VER(gt_to_xe(hwe->gt)) < 30)
++		status = engine_status_xe2(hwe, rcu_debug1);
++	else if (GRAPHICS_VER(gt_to_xe(hwe->gt)) < 35)
++		status = engine_status_xe3(hwe, rcu_debug1);
++	else
++		XE_WARN_ON(GRAPHICS_VER(gt_to_xe(hwe->gt)));
++
++	return status;
++}
++
++static bool engine_has_runalone_set(const struct xe_hw_engine * const hwe,
++				    u32 rcu_debug1)
++{
++	return engine_status(hwe, rcu_debug1) & RCU_DEBUG_1_RUNALONE_ACTIVE;
++}
++
++static bool engine_has_context_set(const struct xe_hw_engine * const hwe,
++				   u32 rcu_debug1)
++{
++	return engine_status(hwe, rcu_debug1) & RCU_DEBUG_1_CONTEXT_ACTIVE;
++}
++
++static struct xe_hw_engine *get_runalone_active_hw_engine(struct xe_gt *gt)
++{
++	struct xe_hw_engine *hwe, *first = NULL;
++	unsigned int num_active, id, fw_gt, fw_render;
++	u32 val;
++
++	/* No render/compute engine, and no render domain, elsewhere */
++	if (!xe_gt_is_main_type(gt))
++		return ERR_PTR(-ENOENT);
++
++	/*
++	 * RCU_DEBUG_1 sits in the render forcewake range on gen12 and dg2.
++	 * xe_force_wake_get() wakes one domain per call, so take both.
++	 */
++	fw_gt = xe_force_wake_get(gt_to_fw(gt), XE_FW_GT);
++	fw_render = xe_force_wake_get(gt_to_fw(gt), XE_FW_RENDER);
++	if (!fw_gt || !fw_render) {
++		xe_force_wake_put(gt_to_fw(gt), fw_render);
++		xe_force_wake_put(gt_to_fw(gt), fw_gt);
++		drm_dbg(&gt_to_xe(gt)->drm, "eudbg: runalone failed to get force wake\n");
++		return ERR_PTR(-ETIMEDOUT);
++	}
++
++	val = xe_mmio_read32(&gt->mmio, RCU_DEBUG_1);
++	xe_force_wake_put(gt_to_fw(gt), fw_render);
++	xe_force_wake_put(gt_to_fw(gt), fw_gt);
++
++	drm_dbg(&gt_to_xe(gt)->drm, "eudbg: runalone RCU_DEBUG_1 = 0x%08x\n", val);
++
++	/*
++	 * An all-ones read means the mmio access did not land - the device is
++	 * gone or mid-reset. Decoding it would flag every engine as runalone
++	 * and active and spuriously report several active engines, so bail.
++	 */
++	if (val == ~0u)
++		return ERR_PTR(-EIO);
++
++	num_active = 0;
++	xe_eudebug_for_each_hw_engine(hwe, gt, id) {
++		bool runalone, ctx;
++
++		runalone = engine_has_runalone_set(hwe, val);
++		ctx = engine_has_context_set(hwe, val);
++
++		drm_dbg(&gt_to_xe(gt)->drm, "eudbg: engine %s: runalone=%s, context=%s\n",
++			hwe->name, runalone ? "active" : "inactive",
++			ctx ? "active" : "inactive");
++
++		/*
++		 * On discrete parts the context status can read idle while
++		 * the context has raised attention, so do not rely on the
++		 * active bit there.
++		 */
++		if (IS_DGFX(gt_to_xe(gt)))
++			ctx = true;
++
++		if (runalone && ctx) {
++			num_active++;
++
++			drm_dbg(&gt_to_xe(gt)->drm, "eudbg: runalone engine %s %s\n",
++				hwe->name, first ? "ignored" : "selected");
++			if (!first)
++				first = hwe;
++		}
++	}
++
++	if (num_active > 1)
++		drm_err(&gt_to_xe(gt)->drm, "eudbg: %u runalone engines active!\n",
++			num_active);
++
++	if (!first)
++		return ERR_PTR(-ENOENT);
++
++	return first;
++}
++
++static struct xe_exec_queue *active_hwe_to_exec_queue(struct xe_hw_engine *hwe,
++						      int *lrc_idx)
++{
++	struct xe_device *xe = gt_to_xe(hwe->gt);
++	struct xe_gt *gt = hwe->gt;
++	struct xe_exec_queue *q, *found = NULL;
++	int idx, err;
++	u32 lrc_hw;
++
++	err = read_hw_lrca(hwe, &lrc_hw);
++	if (err)
++		return ERR_PTR(err);
++
++	mutex_lock(&xe->eudebug.lock);
++	list_for_each_entry(q, &xe->eudebug.targets, eudebug.target_link) {
++		if (q->gt != gt)
++			continue;
++
++		if (q->class != hwe->class)
++			continue;
++
++		idx = match_exec_queue_lrca(q, lrc_hw);
++		if (idx < 0)
++			continue;
++
++		found = xe_exec_queue_get_unless_zero(q);
++		if (!found)
++			continue;
++
++		if (lrc_idx)
++			*lrc_idx = idx;
++
++		break;
++	}
++	mutex_unlock(&xe->eudebug.lock);
++
++	if (!found)
++		return ERR_PTR(-ENOENT);
++
++	/*
++	 * The context can switch out while we walk the target list, so
++	 * both of these are ordinary outcomes rather than driver bugs.
++	 */
++	if (read_hw_lrca(hwe, &lrc_hw)) {
++		xe_exec_queue_put(found);
++		return ERR_PTR(-ENOENT);
++	}
++
++	if (match_exec_queue_lrca(found, lrc_hw) < 0) {
++		xe_exec_queue_put(found);
++		return ERR_PTR(-ENOENT);
++	}
++
++	return found;
++}
++
++struct xe_exec_queue *
++xe_gt_runalone_active_queue_get(struct xe_gt *gt, struct xe_hw_engine **active_hwe,
++				int *lrc_idx)
++{
++	struct xe_hw_engine *active;
++
++	active = get_runalone_active_hw_engine(gt);
++	if (IS_ERR(active))
++		return ERR_CAST(active);
++
++	if (active_hwe)
++		*active_hwe = active;
++
++	return active_hwe_to_exec_queue(active, lrc_idx);
++}
++
++static int check_lrc_sanity(const struct xe_exec_queue *q,
++			    const struct xe_lrc *lrc,
++			    const int lrc_idx)
++{
++	if (lrc_idx >= q->width)
++		return -EINVAL;
++
++	if (q->lrc[lrc_idx] != lrc)
++		return -EINVAL;
++
++	return 0;
++}
++
++/*
++ * The active context was sampled before the bitmask was copied in from
++ * userspace and before eudebug.lock was taken, and the hardware may have
++ * switched since. EU_ATT and EU_ATT_CLR are gt wide, so check again just
++ * before touching them, as xe_eu_control_interrupt_all() does for TD_CTL,
++ * rather than report or clear attention of some other context.
++ */
++static int check_lrc_active(struct xe_hw_engine *hwe, struct xe_lrc *lrc)
++{
++	u32 lrc_hw;
++	int err;
++
++	err = read_hw_lrca(hwe, &lrc_hw);
++	if (err)
++		return err;
++
++	if (!lrca_equals(lower_32_bits(xe_lrc_descriptor(lrc)), lrc_hw))
++		return -EBUSY;
++
++	return 0;
++}
++
++/*
++ * Run control acts on the context the hardware is running. Take the queue
++ * active on the engine of @q, along with that engine, and refuse unless it
++ * is @q running @lrc.
++ */
++static struct xe_exec_queue *eu_control_active_get(struct xe_exec_queue *q,
++						   struct xe_lrc *lrc,
++						   struct xe_hw_engine **hwe)
++{
++	struct xe_device *xe = gt_to_xe(q->gt);
++	struct xe_exec_queue *active;
++	int lrc_idx, ret;
++
++	active = xe_gt_runalone_active_queue_get(q->gt, hwe, &lrc_idx);
++	if (XE_IOCTL_DBG(xe, IS_ERR(active)))
++		return active;
++
++	if (XE_IOCTL_DBG(xe, q != active)) {
++		ret = -EBUSY;
++		goto err_put;
++	}
++
++	ret = check_lrc_sanity(q, lrc, lrc_idx);
++	if (XE_IOCTL_DBG(xe, ret))
++		goto err_put;
++
++	return active;
++
++err_put:
++	xe_exec_queue_put(active);
++	return ERR_PTR(ret);
++}
++
++/* Run a thread command, provided @lrc is still the one on the hardware */
++static int eu_control_threads(struct xe_eudebug *d,
++			      int (*op)(struct xe_eudebug *d,
++					struct xe_exec_queue *q,
++					struct xe_lrc *lrc, u8 *bitmap,
++					unsigned int bitmap_size),
++			      struct xe_exec_queue *active,
++			      struct xe_hw_engine *hwe, struct xe_lrc *lrc,
++			      u8 *bits, unsigned int bits_size)
++{
++	int ret;
++
++	ret = check_lrc_active(hwe, lrc);
++	if (ret)
++		return ret;
++
++	return op(d, active, lrc, bits, bits_size);
 +}
 +
 +static int do_eu_control(struct xe_eudebug *d,
@@ -147,45 +788,65 @@ index c77fca53e..16eb2c9d8 100644
 +{
 +	void __user * const bitmask_ptr = u64_to_user_ptr(arg->bitmask_ptr);
 +	struct xe_device *xe = d->xe;
-+	u8 *bits = NULL;
-+	unsigned int hw_attn_size, attn_size;
-+	struct xe_exec_queue *q;
-+	struct xe_file *xef;
++	struct xe_exec_queue *q, *active;
++	struct xe_hw_engine *active_hwe;
 +	struct xe_lrc *lrc;
++	unsigned int hw_attn_size, attn_size;
++	u8 *bits = NULL;
 +	u64 seqno;
-+	int ret;
++	int ret, idx;
 +
-+	if (xe_eudebug_detached(d))
++	if (xe_eudebug_is_detached(d))
 +		return -ENOTCONN;
 +
 +	/* Accept only hardware reg granularity mask */
 +	if (XE_IOCTL_DBG(xe, !IS_ALIGNED(arg->bitmask_size, sizeof(u32))))
 +		return -EINVAL;
 +
-+	xef = find_client_get(d, arg->client_handle);
-+	if (XE_IOCTL_DBG(xe, !xef))
++	if (XE_IOCTL_DBG(xe, arg->seqno))
 +		return -EINVAL;
 +
-+	q = find_exec_queue_get(d, arg->exec_queue_handle);
-+	if (XE_IOCTL_DBG(xe, !q)) {
-+		xe_file_put(xef);
++	/* Handles are u32 internally, do not let the upper half alias them */
++	if (XE_IOCTL_DBG(xe, arg->exec_queue_handle > U32_MAX ||
++			 arg->lrc_handle > U32_MAX))
 +		return -EINVAL;
-+	}
 +
-+	if (XE_IOCTL_DBG(xe, !xe_exec_queue_is_debuggable(q))) {
++	q = xe_eudebug_exec_queue_get(d, arg->exec_queue_handle);
++	if (XE_IOCTL_DBG(xe, IS_ERR(q)))
++		return PTR_ERR(q);
++
++	/* Run control is for fault mode vms only, see exec_queue_set_eudebug() */
++	if (XE_IOCTL_DBG(xe, !xe_exec_queue_is_debuggable(q) ||
++			 !xe_vm_in_fault_mode(q->vm))) {
 +		ret = -EINVAL;
 +		goto queue_put;
 +	}
 +
-+	if (XE_IOCTL_DBG(xe, xef != q->vm->xef)) {
-+		ret = -EINVAL;
-+		goto queue_put;
-+	}
-+
-+	lrc = find_lrc(d, arg->lrc_handle);
++	lrc = xe_eudebug_find_lrc(d, arg->lrc_handle);
 +	if (XE_IOCTL_DBG(xe, !lrc)) {
 +		ret = -EINVAL;
 +		goto queue_put;
++	}
++
++	if (XE_IOCTL_DBG(xe, xe_wedged(xe))) {
++		ret = -ECANCELED;
++		goto queue_put;
++	}
++
++	if (!drm_dev_enter(&xe->drm, &idx)) {
++		ret = -ENODEV;
++		goto queue_put;
++	}
++
++	if (!xe_pm_runtime_get_if_active(xe)) {
++		ret = -EIO;
++		goto out_exit;
++	}
++
++	active = eu_control_active_get(q, lrc, &active_hwe);
++	if (IS_ERR(active)) {
++		ret = PTR_ERR(active);
++		goto out_pm;
 +	}
 +
 +	hw_attn_size = xe_gt_eu_attention_bitmap_size(q->gt);
@@ -194,53 +855,72 @@ index c77fca53e..16eb2c9d8 100644
 +	if (attn_size > hw_attn_size)
 +		attn_size = hw_attn_size;
 +
-+	if (attn_size > 0) {
-+		bits = kmalloc(attn_size, GFP_KERNEL);
-+		if (!bits) {
-+			ret =  -ENOMEM;
-+			goto queue_put;
-+		}
-+
-+		if (copy_from_user(bits, bitmask_ptr, attn_size)) {
++	/*
++	 * RESUME clears attention, so a short mask cannot be applied and then
++	 * grown and retried like the others: the retry would clear the
++	 * leading threads again, possibly after they hit their next
++	 * breakpoint. Report the size and refuse without touching anything.
++	 */
++	if (XE_IOCTL_DBG(xe, arg->cmd == DRM_XE_EUDEBUG_EU_CONTROL_CMD_RESUME &&
++			 attn_size < hw_attn_size)) {
++		ret = -EINVAL;
++		if (put_user(hw_attn_size, &user_ptr->bitmask_size))
 +			ret = -EFAULT;
-+			goto out_free;
-+		}
-+	}
-+
-+	if (!pm_runtime_active(xe->drm.dev)) {
-+		ret = -EIO;
-+		goto out_free;
++		goto active_put;
 +	}
 +
 +	/*
-+	 * Stop attention worker to avoid race
-+	 * on reading / clearing attention
++	 * Keep the zero size case without a buffer: memdup_user() would
++	 * hand back a ZERO_SIZE_PTR, and the copy back to userspace below
++	 * expects NULL when there is nothing to copy.
 +	 */
-+	attention_scan_cancel(xe);
++	if (attn_size > 0) {
++		bits = memdup_user(bitmask_ptr, attn_size);
++		if (IS_ERR(bits)) {
++			ret = PTR_ERR(bits);
++			bits = NULL;
++			goto active_put;
++		}
++	}
++
++	mutex_lock(&xe->eudebug.lock);
++
++	/*
++	 * Check again under the lock: memdup_user() can stall for as long as
++	 * userspace likes, and once detached, eudebug can be disabled and an
++	 * OA stream opened. The detach is published under this lock.
++	 */
++	if (xe_eudebug_is_detached(d)) {
++		ret = -ENOTCONN;
++		goto out_unlock;
++	}
 +
 +	ret = -EINVAL;
-+	mutex_lock(&d->eu_lock);
-+
 +	switch (arg->cmd) {
 +	case DRM_XE_EUDEBUG_EU_CONTROL_CMD_INTERRUPT_ALL:
 +		/* Make sure we dont promise anything but interrupting all */
-+		if (!attn_size)
-+			ret = d->ops->interrupt_all(d, q, lrc);
++		if (!arg->bitmask_size)
++			ret = d->ops->interrupt_all(d, active, active_hwe, lrc);
++		else
++			ret = -EINVAL;
 +		break;
 +	case DRM_XE_EUDEBUG_EU_CONTROL_CMD_STOPPED:
-+		ret = d->ops->stopped(d, q, lrc, bits, attn_size);
++		ret = eu_control_threads(d, d->ops->stopped, active, active_hwe,
++					 lrc, bits, attn_size);
 +		break;
 +	case DRM_XE_EUDEBUG_EU_CONTROL_CMD_RESUME:
-+		ret = d->ops->resume(d, q, lrc, bits, attn_size);
++		ret = eu_control_threads(d, d->ops->resume, active, active_hwe,
++					 lrc, bits, attn_size);
 +		break;
 +	default:
 +		break;
 +	}
 +
 +	if (ret == 0)
-+		seqno = atomic_long_inc_return(&d->events.seqno);
++		seqno = atomic64_inc_return(&d->events.seqno);
 +
-+	mutex_unlock(&d->eu_lock);
++out_unlock:
++	mutex_unlock(&xe->eudebug.lock);
 +
 +	if (ret)
 +		goto out_free;
@@ -250,7 +930,13 @@ index c77fca53e..16eb2c9d8 100644
 +		goto out_free;
 +	}
 +
-+	if (copy_to_user(bitmask_ptr, bits, attn_size)) {
++	/*
++	 * Only STOPPED fills the bitmask. RESUME reads it, and has resumed
++	 * the threads by now, so a buffer it cannot write back to must not
++	 * turn that into an error.
++	 */
++	if (arg->cmd == DRM_XE_EUDEBUG_EU_CONTROL_CMD_STOPPED &&
++	    copy_to_user(bitmask_ptr, bits, attn_size)) {
 +		ret = -EFAULT;
 +		goto out_free;
 +	}
@@ -261,201 +947,49 @@ index c77fca53e..16eb2c9d8 100644
 +
 +out_free:
 +	kfree(bits);
++active_put:
++	xe_exec_queue_put(active);
++out_pm:
++	xe_pm_runtime_put(xe);
++out_exit:
++	drm_dev_exit(idx);
 +queue_put:
 +	xe_exec_queue_put(q);
-+	xe_file_put(xef);
-+
-+	attention_scan_flush(xe);
-+	return ret;
-+}
-+
-+static long xe_eudebug_eu_control(struct xe_eudebug *d, const u64 arg)
-+{
-+	struct drm_xe_eudebug_eu_control __user * const user_ptr =
-+		u64_to_user_ptr(arg);
-+	struct drm_xe_eudebug_eu_control user_arg;
-+	struct xe_device *xe = d->xe;
-+	struct xe_file *xef;
-+	int ret;
-+
-+	if (XE_IOCTL_DBG(xe, !(_IOC_DIR(DRM_XE_EUDEBUG_IOCTL_EU_CONTROL) & _IOC_WRITE)))
-+		return -EINVAL;
-+
-+	if (XE_IOCTL_DBG(xe, !(_IOC_DIR(DRM_XE_EUDEBUG_IOCTL_EU_CONTROL) & _IOC_READ)))
-+		return -EINVAL;
-+
-+	if (XE_IOCTL_DBG(xe, _IOC_SIZE(DRM_XE_EUDEBUG_IOCTL_EU_CONTROL) != sizeof(user_arg)))
-+		return -EINVAL;
-+
-+	if (copy_from_user(&user_arg,
-+			   user_ptr,
-+			   sizeof(user_arg)))
-+		return -EFAULT;
-+
-+	if (XE_IOCTL_DBG(xe, user_arg.flags))
-+		return -EINVAL;
-+
-+	if (!access_ok(u64_to_user_ptr(user_arg.bitmask_ptr), user_arg.bitmask_size))
-+		return -EFAULT;
-+
-+	eu_dbg(d,
-+	       "eu_control: client_handle=%llu, cmd=%u, flags=0x%x, exec_queue_handle=%llu, bitmask_size=%u\n",
-+	       user_arg.client_handle, user_arg.cmd, user_arg.flags, user_arg.exec_queue_handle,
-+	       user_arg.bitmask_size);
-+
-+	xef = find_client_get(d, user_arg.client_handle);
-+	if (XE_IOCTL_DBG(xe, !xef))
-+		return -EINVAL; /* As this is user input */
-+
-+	ret = do_eu_control(d, &user_arg, user_ptr);
-+
-+	xe_file_put(xef);
-+
-+	eu_dbg(d,
-+	       "eu_control: client_handle=%llu, cmd=%u, flags=0x%x, exec_queue_handle=%llu, bitmask_size=%u ret=%d\n",
-+	       user_arg.client_handle, user_arg.cmd, user_arg.flags, user_arg.exec_queue_handle,
-+	       user_arg.bitmask_size, ret);
 +
 +	return ret;
 +}
 +
- static long xe_eudebug_ioctl(struct file *file,
- 			     unsigned int cmd,
- 			     unsigned long arg)
-@@ -879,6 +1126,10 @@ static long xe_eudebug_ioctl(struct file *file,
- 		ret = xe_eudebug_read_event(d, arg,
- 					    !(file->f_flags & O_NONBLOCK));
- 		break;
-+	case DRM_XE_EUDEBUG_IOCTL_EU_CONTROL:
-+		ret = xe_eudebug_eu_control(d, arg);
-+		eu_dbg(d, "ioctl cmd=EU_CONTROL ret=%ld\n", ret);
-+		break;
- 
- 	default:
- 		ret = -EINVAL;
-@@ -1063,23 +1314,17 @@ static struct xe_hw_engine *get_runalone_active_hw_engine(struct xe_gt *gt)
- 	return first;
- }
- 
--static struct xe_exec_queue *runalone_active_queue_get(struct xe_gt *gt, int *lrc_idx)
-+static struct xe_exec_queue *active_hwe_to_exec_queue(struct xe_hw_engine *hwe, int *lrc_idx)
- {
--	struct xe_device *xe = gt_to_xe(gt);
-+	struct xe_device *xe = gt_to_xe(hwe->gt);
-+	struct xe_gt *gt = hwe->gt;
- 	struct xe_exec_queue *q, *found = NULL;
--	struct xe_hw_engine *active;
- 	struct xe_file *xef;
- 	unsigned long i;
- 	int idx, err;
- 	u32 lrc_hw;
- 
--	active = get_runalone_active_hw_engine(gt);
--	if (!active) {
--		drm_dbg(&gt_to_xe(gt)->drm, "Runalone engine not found!");
--		return ERR_PTR(-ENOENT);
--	}
--
--	err = current_lrca(active, &lrc_hw);
-+	err = current_lrca(hwe, &lrc_hw);
- 	if (err)
- 		return ERR_PTR(err);
- 
-@@ -1090,7 +1335,7 @@ static struct xe_exec_queue *runalone_active_queue_get(struct xe_gt *gt, int *lr
- 			if (q->gt != gt)
- 				continue;
- 
--			if (q->class != active->class)
-+			if (q->class != hwe->class)
- 				continue;
- 
- 			if (xe_exec_queue_is_idle(q))
-@@ -1116,7 +1361,7 @@ static struct xe_exec_queue *runalone_active_queue_get(struct xe_gt *gt, int *lr
- 	if (!found)
- 		return ERR_PTR(-ENOENT);
- 
--	if (XE_WARN_ON(current_lrca(active, &lrc_hw)) &&
-+	if (XE_WARN_ON(current_lrca(hwe, &lrc_hw)) &&
- 	    XE_WARN_ON(match_exec_queue_lrca(found, lrc_hw) < 0)) {
- 		xe_exec_queue_put(found);
- 		return ERR_PTR(-ENOENT);
-@@ -1125,6 +1370,19 @@ static struct xe_exec_queue *runalone_active_queue_get(struct xe_gt *gt, int *lr
- 	return found;
- }
- 
-+static struct xe_exec_queue *runalone_active_queue_get(struct xe_gt *gt, int *lrc_idx)
-+{
-+	struct xe_hw_engine *active;
-+
-+	active = get_runalone_active_hw_engine(gt);
-+	if (!active) {
-+		drm_dbg(&gt_to_xe(gt)->drm, "Runalone engine not found!");
-+		return ERR_PTR(-ENOENT);
-+	}
-+
-+	return active_hwe_to_exec_queue(active, lrc_idx);
-+}
-+
- static int send_attention_event(struct xe_eudebug *d, struct xe_exec_queue *q, int lrc_idx)
- {
- 	struct xe_eudebug_event_eu_attention *ea;
-@@ -1272,16 +1530,261 @@ static void attention_scan_fn(struct work_struct *work)
- 	schedule_delayed_work(&xe->eudebug.attention_scan, delay);
- }
- 
--static void attention_scan_cancel(struct xe_device *xe)
 +static int xe_eu_control_interrupt_all(struct xe_eudebug *d,
-+				       struct xe_exec_queue *q,
++				       struct xe_exec_queue *active,
++				       struct xe_hw_engine *hwe,
 +				       struct xe_lrc *lrc)
- {
--	cancel_delayed_work_sync(&xe->eudebug.attention_scan);
-+	struct xe_gt *gt = q->hwe->gt;
-+	struct xe_device *xe = d->xe;
-+	struct xe_exec_queue *active;
-+	struct xe_hw_engine *hwe;
-+	unsigned int fw_ref;
-+	int lrc_idx, ret;
-+	u32 lrc_hw;
++{
++	unsigned int fw_ref = 0;
++	u32 lrc_hw, lrc_hw_post;
 +	u32 td_ctl;
++	int err = -EINVAL;
 +
-+	hwe = get_runalone_active_hw_engine(gt);
-+	if (XE_IOCTL_DBG(xe, !hwe)) {
-+		drm_dbg(&gt_to_xe(gt)->drm, "Runalone engine not found!");
-+		return -EINVAL;
++	fw_ref = xe_force_wake_get(gt_to_fw(active->gt), hwe->domain);
++	if (!fw_ref) {
++		err = -ETIMEDOUT;
++		goto out;
 +	}
-+
-+	active = active_hwe_to_exec_queue(hwe, &lrc_idx);
-+	if (XE_IOCTL_DBG(xe, IS_ERR(active)))
-+		return PTR_ERR(active);
-+
-+	if (XE_IOCTL_DBG(xe, q != active)) {
-+		xe_exec_queue_put(active);
-+		return -EINVAL;
-+	}
-+	xe_exec_queue_put(active);
-+
-+	if (XE_IOCTL_DBG(xe, lrc_idx >= q->width || q->lrc[lrc_idx] != lrc))
-+		return -EINVAL;
-+
-+	fw_ref = xe_force_wake_get(gt_to_fw(gt), hwe->domain);
-+	if (!fw_ref)
-+		return -ETIMEDOUT;
 +
 +	/* Additional check just before issuing MMIO writes */
-+	ret = __current_lrca(hwe, &lrc_hw);
-+	if (ret)
-+		goto put_fw;
++	err = read_hw_lrca_fw(hwe, &lrc_hw);
++	if (err)
++		goto out;
 +
 +	if (!lrca_equals(lower_32_bits(xe_lrc_descriptor(lrc)), lrc_hw)) {
-+		ret = -EBUSY;
-+		goto put_fw;
++		err = -EBUSY;
++		goto out;
 +	}
 +
-+	td_ctl = xe_gt_mcr_unicast_read_any(gt, TD_CTL);
++	td_ctl = xe_gt_mcr_unicast_read_any(active->gt, TD_CTL);
 +
 +	/* Halt on next thread dispatch */
 +	if (!(td_ctl & TD_CTL_FORCE_EXTERNAL_HALT))
-+		xe_gt_mcr_multicast_write(gt, TD_CTL,
++		xe_gt_mcr_multicast_write(active->gt, TD_CTL,
 +					  td_ctl | TD_CTL_FORCE_EXTERNAL_HALT);
 +	else
 +		eu_warn(d, "TD_CTL force external halt bit already set!\n");
@@ -469,31 +1003,33 @@ index c77fca53e..16eb2c9d8 100644
 +
 +	/* Halt regardless of thread dependencies */
 +	if (!(td_ctl & TD_CTL_FORCE_EXCEPTION))
-+		xe_gt_mcr_multicast_write(gt, TD_CTL,
-+					  td_ctl | TD_CTL_FORCE_EXCEPTION);
++		xe_gt_mcr_multicast_write(active->gt, TD_CTL,
++					  td_ctl | TD_CTL_FORCE_EXCEPTION |
++					  TD_CTL_FORCE_EXTERNAL_HALT);
 +	else
 +		eu_warn(d, "TD_CTL force exception bit already set!\n");
 +
 +	usleep_range(100, 110);
 +
-+	xe_gt_mcr_multicast_write(gt, TD_CTL, td_ctl &
++	xe_gt_mcr_multicast_write(active->gt, TD_CTL, td_ctl &
 +				  ~(TD_CTL_FORCE_EXTERNAL_HALT | TD_CTL_FORCE_EXCEPTION));
 +
 +	/*
 +	 * In case of stopping wrong ctx emit warning.
 +	 * Nothing else we can do for now.
 +	 */
-+	ret = __current_lrca(hwe, &lrc_hw);
-+	if (ret || !lrca_equals(lower_32_bits(xe_lrc_descriptor(lrc)), lrc_hw))
-+		eu_warn(d, "xe_eudebug: interrupted wrong context.");
++	if (!read_hw_lrca_fw(hwe, &lrc_hw_post) &&
++	    !lrca_equals(lrc_hw, lrc_hw_post))
++		eu_warn(d, "interrupted wrong context 0x%08x, wanted 0x%08x\n",
++			lrc_hw_post, lrc_hw);
 +
-+put_fw:
-+	xe_force_wake_put(gt_to_fw(gt), fw_ref);
++out:
++	if (fw_ref)
++		xe_force_wake_put(gt_to_fw(active->gt), fw_ref);
 +
-+	return ret;
- }
- 
--static void attention_scan_flush(struct xe_device *xe)
++	return err;
++}
++
 +struct ss_iter {
 +	struct xe_eudebug *debugger;
 +	unsigned int i;
@@ -502,75 +1038,78 @@ index c77fca53e..16eb2c9d8 100644
 +	u8 *bits;
 +};
 +
++/*
++ * check_attn_mcr() and clear_attn_mcr() run under
++ * xe_gt_foreach_dss_group_instance(), which holds the GT and render forcewake
++ * that EU_ATT and EU_ATT_CLR need.
++ */
 +static int check_attn_mcr(struct xe_gt *gt, void *data,
 +			  u16 group, u16 instance, bool present)
- {
--	mod_delayed_work(system_wq, &xe->eudebug.attention_scan, 0);
++{
 +	struct ss_iter *iter = data;
 +	struct xe_eudebug *d = iter->debugger;
-+	unsigned int row;
++	unsigned int reg, row;
 +
-+	for (row = 0; row < XE_GT_EU_ATT_ROWS; row++) {
-+		u32 val, cur = 0;
++	for (reg = 0; reg < xe_gt_eu_att_regs(gt); reg++) {
++		for (row = 0; row < XE_GT_EU_ATT_ROWS; row++) {
++			u32 val, cur = 0;
 +
-+		if (iter->i >= iter->size)
-+			return 0;
++			if (iter->i + sizeof(val) > iter->size)
++				return 0;
 +
-+		if (XE_WARN_ON((iter->i + sizeof(val)) >
-+				(xe_gt_eu_attention_bitmap_size(gt))))
-+			return -EIO;
++			memcpy(&val, &iter->bits[iter->i], sizeof(val));
++			iter->i += sizeof(val);
 +
-+		memcpy(&val, &iter->bits[iter->i], sizeof(val));
-+		iter->i += sizeof(val);
++			if (!val)
++				continue;
 +
-+		if (present)
-+			cur = xe_gt_mcr_unicast_read(gt, EU_ATT(row), group, instance);
++			if (present)
++				cur = xe_gt_mcr_unicast_read(gt, EU_ATT(reg, row), group, instance);
 +
-+		if ((val | cur) != cur) {
-+			eu_dbg(d,
-+			       "WRONG CLEAR (%u:%u:%u) EU_ATT_CLR: 0x%08x; EU_ATT: 0x%08x\n",
-+			       group, instance, row, val, cur);
-+			return -EINVAL;
++			if ((val | cur) != cur) {
++				eu_dbg(d,
++				       "WRONG CLEAR (%u:%u:%u:%u) EU_ATT_CLR: 0x%08x; EU_ATT: 0x%08x\n",
++				       group, instance, reg, row, val, cur);
++				return -EINVAL;
++			}
 +		}
 +	}
 +
 +	return 0;
- }
- 
++}
++
 +static int clear_attn_mcr(struct xe_gt *gt, void *data,
 +			  u16 group, u16 instance, bool present)
 +{
 +	struct ss_iter *iter = data;
 +	struct xe_eudebug *d = iter->debugger;
-+	unsigned int row;
++	unsigned int reg, row;
 +
-+	for (row = 0; row < XE_GT_EU_ATT_ROWS; row++) {
-+		u32 val;
++	for (reg = 0; reg < xe_gt_eu_att_regs(gt); reg++) {
++		for (row = 0; row < XE_GT_EU_ATT_ROWS; row++) {
++			u32 val;
 +
-+		if (iter->i >= iter->size)
-+			return 0;
++			if (iter->i + sizeof(val) > iter->size)
++				return 0;
 +
-+		if (XE_WARN_ON((iter->i + sizeof(val)) >
-+				(xe_gt_eu_attention_bitmap_size(gt))))
-+			return -EIO;
++			memcpy(&val, &iter->bits[iter->i], sizeof(val));
++			iter->i += sizeof(val);
 +
-+		memcpy(&val, &iter->bits[iter->i], sizeof(val));
-+		iter->i += sizeof(val);
++			if (!val)
++				continue;
 +
-+		if (!val)
-+			continue;
++			if (present) {
++				xe_gt_mcr_unicast_write(gt, EU_ATT_CLR(reg, row), val,
++							group, instance);
 +
-+		if (present) {
-+			xe_gt_mcr_unicast_write(gt, EU_ATT_CLR(row), val,
-+						group, instance);
-+
-+			eu_dbg(d,
-+			       "EU_ATT_CLR: (%u:%u:%u): 0x%08x\n",
-+			       group, instance, row, val);
-+		} else {
-+			eu_warn(d,
-+				"EU_ATT_CLR: (%u:%u:%u): 0x%08x to fused off dss\n",
-+				group, instance, row, val);
++				eu_dbg(d,
++				       "EU_ATT_CLR: (%u:%u:%u:%u): 0x%08x\n",
++				       group, instance, reg, row, val);
++			} else {
++				eu_dbg(d,
++				       "EU_ATT_CLR: (%u:%u:%u:%u): 0x%08x to fused off dss\n",
++				       group, instance, reg, row, val);
++			}
 +		}
 +	}
 +
@@ -578,33 +1117,16 @@ index c77fca53e..16eb2c9d8 100644
 +}
 +
 +static int xe_eu_control_resume(struct xe_eudebug *d,
-+				struct xe_exec_queue *q,
++				struct xe_exec_queue *active,
 +				struct xe_lrc *lrc,
 +				u8 *bits, unsigned int bitmask_size)
 +{
-+	struct xe_device *xe = d->xe;
 +	struct ss_iter iter = {
 +		.debugger = d,
 +		.i = 0,
 +		.size = bitmask_size,
 +		.bits = bits
 +	};
-+	int ret = 0;
-+	struct xe_exec_queue *active;
-+	int lrc_idx;
-+
-+	active = runalone_active_queue_get(q->gt, &lrc_idx);
-+	if (IS_ERR(active))
-+		return PTR_ERR(active);
-+
-+	if (XE_IOCTL_DBG(xe, q != active)) {
-+		xe_exec_queue_put(active);
-+		return -EBUSY;
-+	}
-+	xe_exec_queue_put(active);
-+
-+	if (XE_IOCTL_DBG(xe, lrc_idx >= q->width || q->lrc[lrc_idx] != lrc))
-+		return -EBUSY;
 +
 +	/*
 +	 * hsdes: 18021122357
@@ -612,87 +1134,124 @@ index c77fca53e..16eb2c9d8 100644
 +	 * in order to avoid the EOT hang on PVC.
 +	 */
 +	if (GRAPHICS_VERx100(d->xe) == 1260) {
-+		ret = xe_gt_foreach_dss_group_instance(q->gt, check_attn_mcr, &iter);
-+		if (ret)
-+			return ret;
++		int err;
++
++		err = xe_gt_foreach_dss_group_instance(active->gt, check_attn_mcr, &iter);
++		if (err)
++			return err;
 +
 +		iter.i = 0;
 +	}
 +
-+	xe_gt_foreach_dss_group_instance(q->gt, clear_attn_mcr, &iter);
-+	return 0;
++	return xe_gt_foreach_dss_group_instance(active->gt, clear_attn_mcr, &iter);
 +}
 +
 +static int xe_eu_control_stopped(struct xe_eudebug *d,
-+				 struct xe_exec_queue *q,
++				 struct xe_exec_queue *active,
 +				 struct xe_lrc *lrc,
 +				 u8 *bits, unsigned int bitmask_size)
 +{
-+	struct xe_device *xe = d->xe;
-+	struct xe_exec_queue *active;
-+	int lrc_idx;
-+
-+	if (XE_WARN_ON(!q) || XE_WARN_ON(!q->gt))
-+		return -EINVAL;
-+
-+	active = runalone_active_queue_get(q->gt, &lrc_idx);
-+	if (IS_ERR(active))
-+		return PTR_ERR(active);
-+
-+	if (active) {
-+		if (XE_IOCTL_DBG(xe, q != active)) {
-+			xe_exec_queue_put(active);
-+			return -EBUSY;
-+		}
-+
-+		if (XE_IOCTL_DBG(xe, lrc_idx >= q->width || q->lrc[lrc_idx] != lrc)) {
-+			xe_exec_queue_put(active);
-+			return -EBUSY;
-+		}
-+	}
-+
-+	xe_exec_queue_put(active);
-+
-+	return xe_gt_eu_attention_bitmap(q->gt, bits, bitmask_size);
++	return xe_gt_eu_attention_bitmap(active->gt, bits, bitmask_size);
 +}
 +
-+static struct xe_eudebug_eu_control_ops eu_control = {
++static const struct xe_eudebug_eu_control_ops eu_control = {
 +	.interrupt_all = xe_eu_control_interrupt_all,
 +	.stopped = xe_eu_control_stopped,
 +	.resume = xe_eu_control_resume,
 +};
 +
- static void discovery_work_fn(struct work_struct *work);
- 
- static int
-@@ -1341,6 +1844,7 @@ xe_eudebug_connect(struct xe_device *xe,
- 		goto err_detach;
- 	}
- 
++void xe_eudebug_hw_init(struct xe_eudebug *d)
++{
 +	d->ops = &eu_control;
- 	kref_get(&d->ref);
- 	queue_work(xe->eudebug.ordered_wq, &d->discovery_work);
++}
++
++long xe_eudebug_eu_control(struct xe_eudebug *d, const u64 arg)
++{
++	struct drm_xe_eudebug_eu_control __user * const user_ptr =
++		u64_to_user_ptr(arg);
++	struct drm_xe_eudebug_eu_control user_arg;
++	struct xe_device *xe = d->xe;
++	int ret;
++
++	BUILD_BUG_ON(!(_IOC_DIR(DRM_XE_EUDEBUG_IOCTL_EU_CONTROL) & _IOC_WRITE));
++	BUILD_BUG_ON(!(_IOC_DIR(DRM_XE_EUDEBUG_IOCTL_EU_CONTROL) & _IOC_READ));
++	BUILD_BUG_ON(_IOC_SIZE(DRM_XE_EUDEBUG_IOCTL_EU_CONTROL) != sizeof(user_arg));
++
++	if (copy_from_user(&user_arg,
++			   user_ptr,
++			   sizeof(user_arg)))
++		return -EFAULT;
++
++	if (XE_IOCTL_DBG(xe, user_arg.flags))
++		return -EINVAL;
++
++	if (XE_IOCTL_DBG(xe, user_arg.reserved))
++		return -EINVAL;
++
++	if (XE_IOCTL_DBG(xe,
++			 user_arg.cmd != DRM_XE_EUDEBUG_EU_CONTROL_CMD_INTERRUPT_ALL &&
++			 user_arg.cmd != DRM_XE_EUDEBUG_EU_CONTROL_CMD_STOPPED &&
++			 user_arg.cmd != DRM_XE_EUDEBUG_EU_CONTROL_CMD_RESUME))
++		return -EINVAL;
++
++	if (XE_IOCTL_DBG(xe, IS_SRIOV_VF(xe)))
++		return -EPERM;
++
++	if (!access_ok(u64_to_user_ptr(user_arg.bitmask_ptr), user_arg.bitmask_size))
++		return -EFAULT;
++
++	eu_dbg(d,
++	       "eu_control: cmd=%u, flags=0x%x, exec_queue_handle=%llu, bitmask_size=%u\n",
++	       user_arg.cmd, user_arg.flags, user_arg.exec_queue_handle,
++	       user_arg.bitmask_size);
++
++	ret = do_eu_control(d, &user_arg, user_ptr);
++
++	eu_dbg(d,
++	       "eu_control: cmd=%u, flags=0x%x, exec_queue_handle=%llu, bitmask_size=%u ret=%d\n",
++	       user_arg.cmd, user_arg.flags, user_arg.exec_queue_handle,
++	       user_arg.bitmask_size, ret);
++
++	return ret;
++}
+diff --git a/drivers/gpu/drm/xe/xe_eudebug_hw.h b/drivers/gpu/drm/xe/xe_eudebug_hw.h
+index 447e83cd4e38..8c9d8fea1189 100644
+--- a/drivers/gpu/drm/xe/xe_eudebug_hw.h
++++ b/drivers/gpu/drm/xe/xe_eudebug_hw.h
+@@ -14,8 +14,15 @@ struct xe_gt;
  
+ #if IS_ENABLED(CONFIG_DRM_XE_EUDEBUG)
+ 
++void xe_eudebug_hw_init(struct xe_eudebug *d);
+ void xe_eudebug_init_hw_engine(struct xe_hw_engine *hwe, bool enable);
+ 
++long xe_eudebug_eu_control(struct xe_eudebug *d, const u64 arg);
++
++struct xe_exec_queue *xe_gt_runalone_active_queue_get(struct xe_gt *gt,
++						      struct xe_hw_engine **active_hwe,
++						      int *lrc_idx);
++
+ #endif /* CONFIG_DRM_XE_EUDEBUG */
+ 
+ #endif /* _XE_EUDEBUG_HW_H_ */
 diff --git a/drivers/gpu/drm/xe/xe_eudebug_types.h b/drivers/gpu/drm/xe/xe_eudebug_types.h
-index 3d0212996..430615c4e 100644
+index a8a440c62c4f..9cbcadecb2a7 100644
 --- a/drivers/gpu/drm/xe/xe_eudebug_types.h
 +++ b/drivers/gpu/drm/xe/xe_eudebug_types.h
-@@ -20,8 +20,12 @@
+@@ -19,6 +19,10 @@
+ #include <uapi/drm/xe_drm_eudebug.h>
  
  struct xe_device;
- struct task_struct;
 +struct xe_eudebug;
- struct xe_eudebug_event;
 +struct xe_hw_engine;
- struct workqueue_struct;
 +struct xe_exec_queue;
 +struct xe_lrc;
  
- #define CONFIG_DRM_XE_DEBUGGER_EVENT_QUEUE_SIZE 64
- 
-@@ -67,6 +71,24 @@ struct xe_eudebug_resources {
- 	struct xe_eudebug_resource rt[XE_EUDEBUG_RES_TYPE_COUNT];
- };
+ /**
+  * enum xe_eudebug_cap_state - eudebug capability state
+@@ -68,6 +72,24 @@ struct xe_eudebug_resource {
+ #define XE_EUDEBUG_RES_TYPE_LRC		2
+ #define XE_EUDEBUG_RES_TYPE_COUNT	(XE_EUDEBUG_RES_TYPE_LRC + 1)
  
 +/**
 + * struct xe_eudebug_eu_control_ops - interface for eu thread
@@ -701,7 +1260,7 @@ index 3d0212996..430615c4e 100644
 +struct xe_eudebug_eu_control_ops {
 +	/** @interrupt_all: interrupts workload active on given hwe */
 +	int (*interrupt_all)(struct xe_eudebug *e, struct xe_exec_queue *q,
-+			     struct xe_lrc *lrc);
++			     struct xe_hw_engine *hwe, struct xe_lrc *lrc);
 +
 +	/** @resume: resumes threads reflected by bitmask active on given hwe */
 +	int (*resume)(struct xe_eudebug *e, struct xe_exec_queue *q,
@@ -715,163 +1274,193 @@ index 3d0212996..430615c4e 100644
  /**
   * struct xe_eudebug - Top level struct for eudebug: the connection
   */
-@@ -131,6 +153,8 @@ struct xe_eudebug {
- 		atomic_long_t seqno;
- 	} events;
- 
+@@ -182,6 +204,9 @@ struct xe_eudebug {
+ 		/** @acks.tree: pending acks by seqnos */
+ 		struct rb_root tree;
+ 	} acks;
++
 +	/** @ops: operations for eu_control */
-+	struct xe_eudebug_eu_control_ops *ops;
++	const struct xe_eudebug_eu_control_ops *ops;
  };
  
- /**
-diff --git a/drivers/gpu/drm/xe/xe_gt_debug.c b/drivers/gpu/drm/xe/xe_gt_debug.c
-index 574802684..9a6edbd08 100644
---- a/drivers/gpu/drm/xe/xe_gt_debug.c
-+++ b/drivers/gpu/drm/xe/xe_gt_debug.c
-@@ -13,14 +13,16 @@
- #include "xe_pm.h"
- #include "xe_macros.h"
+ #endif /* _XE_EUDEBUG_TYPES_H_ */
+diff --git a/drivers/gpu/drm/xe/xe_oa.c b/drivers/gpu/drm/xe/xe_oa.c
+index 7652f4ab6f5c..b5f8b731c0de 100644
+--- a/drivers/gpu/drm/xe/xe_oa.c
++++ b/drivers/gpu/drm/xe/xe_oa.c
+@@ -2040,6 +2040,40 @@ static int xe_oa_stream_init(struct xe_oa_stream *stream,
+ 	return ret;
+ }
  
--static int xe_gt_foreach_dss_group_instance(struct xe_gt *gt,
--					    int (*fn)(struct xe_gt *gt,
--						      void *data,
--						      u16 group,
--						      u16 instance),
--					    void *data)
-+int xe_gt_foreach_dss_group_instance(struct xe_gt *gt,
-+				     int (*fn)(struct xe_gt *gt,
-+					       void *data,
-+					       u16 group,
-+					       u16 instance,
-+					       bool present),
-+				     void *data)
++/**
++ * xe_oa_stream_active() - Whether any OA unit has a stream open
++ * @xe: the &xe_device
++ *
++ * Return: true if a stream is open on any OA unit of any gt.
++ */
++bool xe_oa_stream_active(struct xe_device *xe)
++{
++	struct xe_gt *gt;
++	u8 id;
++
++	/* Without OA the gt_locks are not even initialized */
++	if (!xe->oa.xe)
++		return false;
++
++	for_each_gt(gt, xe, id) {
++		unsigned int i;
++		bool active = false;
++
++		mutex_lock(&gt->oa.gt_lock);
++		for (i = 0; i < gt->oa.num_oa_units; i++)
++			if (gt->oa.oa_unit[i].exclusive_stream) {
++				active = true;
++				break;
++			}
++		mutex_unlock(&gt->oa.gt_lock);
++
++		if (active)
++			return true;
++	}
++
++	return false;
++}
++
+ static int xe_oa_stream_open_ioctl_locked(struct xe_oa *oa,
+ 					  struct xe_oa_open_param *param)
  {
- 	const enum xe_force_wake_domains fw_domains = XE_FW_GT;
-+	xe_dss_mask_t dss_mask;
- 	unsigned int dss, fw_ref;
- 	u16 group, instance;
- 	int ret = 0;
-@@ -29,8 +31,22 @@ static int xe_gt_foreach_dss_group_instance(struct xe_gt *gt,
- 	if (!fw_ref)
- 		return -ETIMEDOUT;
- 
--	for_each_dss_steering(dss, gt, group, instance) {
--		ret = fn(gt, data, group, instance);
-+	bitmap_or(dss_mask, gt->fuse_topo.g_dss_mask, gt->fuse_topo.c_dss_mask,
-+		  XE_MAX_DSS_FUSE_BITS);
-+
-+	/*
-+	 * Note: This removes terminating zeros when last dss is fused out!
-+	 * In order bitmask to be exactly the same as on with i915 we would
-+	 * need to figure out max dss for given platform, most probably by
-+	 * querying hwconfig
-+	 */
-+
-+	for (dss = 0;
-+	     dss <= find_last_bit(dss_mask, XE_MAX_DSS_FUSE_BITS);
-+	     dss++) {
-+		xe_gt_mcr_get_dss_steering(gt, dss, &group, &instance);
-+
-+		ret = fn(gt, data, group, instance, test_bit(dss, dss_mask));
- 		if (ret)
- 			break;
+@@ -2056,6 +2090,21 @@ static int xe_oa_stream_open_ioctl_locked(struct xe_oa *oa,
+ 		goto exit;
  	}
-@@ -41,10 +57,13 @@ static int xe_gt_foreach_dss_group_instance(struct xe_gt *gt,
- }
  
- static int read_first_attention_mcr(struct xe_gt *gt, void *data,
--				    u16 group, u16 instance)
-+				    u16 group, u16 instance, bool present)
- {
- 	unsigned int row;
- 
-+	if (!present)
-+		return 0;
++	/*
++	 * eudebug and OA both change EU and engine state that the other
++	 * relies on, such as the debug registers and workarounds eudebug
++	 * keeps in hwe->reg_sr and the settings OA changes and restores
++	 * around a stream. They do not have to run at the same time, so
++	 * refuse rather than interleave. xe_eudebug_enable() checks the
++	 * other direction with xe_oa_stream_active(), under the same
++	 * gt_lock held here.
++	 */
++	if (xe_eudebug_is_enabled_oa(param->hwe->gt)) {
++		drm_dbg(&oa->xe->drm, "OA not available while eudebug is enabled\n");
++		ret = -EBUSY;
++		goto exit;
++	}
 +
- 	for (row = 0; row < 2; row++) {
- 		u32 val;
+ 	ret = drm_syncobj_create(&ufence_syncobj, DRM_SYNCOBJ_CREATE_SIGNALED,
+ 				 NULL);
+ 	if (ret)
+@@ -2283,6 +2332,17 @@ int xe_oa_stream_open_ioctl(struct drm_device *dev, u64 data, struct drm_file *f
+ 			ret = -EOPNOTSUPP;
+ 			goto err_exec_q;
+ 		}
++
++		/*
++		 * A debuggable queue runs with a preemption timeout of 0 so
++		 * that a debugger can hold its threads halted, and a stream
++		 * may change and restore engine settings around it. Keep
++		 * debuggable queues out of OA.
++		 */
++		if (XE_IOCTL_DBG(oa->xe, xe_exec_queue_is_debuggable(param.exec_q))) {
++			ret = -EBUSY;
++			goto err_exec_q;
++		}
+ 	}
  
-@@ -74,7 +93,7 @@ int xe_gt_eu_attention_bitmap_size(struct xe_gt *gt)
- 	bitmap_or(dss_mask, gt->fuse_topo.c_dss_mask,
- 		  gt->fuse_topo.g_dss_mask, XE_MAX_DSS_FUSE_BITS);
- 
--	return  bitmap_weight(dss_mask, XE_MAX_DSS_FUSE_BITS) *
-+	return (find_last_bit(dss_mask, XE_MAX_DSS_FUSE_BITS) + 1) *
- 		XE_GT_EU_ATT_ROWS * MAX_THREADS *
- 		MAX_EUS_PER_ROW / 8;
- }
-@@ -87,7 +106,7 @@ struct attn_read_iter {
- };
- 
- static int read_eu_attentions_mcr(struct xe_gt *gt, void *data,
--				  u16 group, u16 instance)
-+				  u16 group, u16 instance, bool present)
- {
- 	struct attn_read_iter * const iter = data;
- 	unsigned int row;
-@@ -100,7 +119,10 @@ static int read_eu_attentions_mcr(struct xe_gt *gt, void *data,
- 
- 		XE_WARN_ON(iter->i + sizeof(val) > xe_gt_eu_attention_bitmap_size(gt));
- 
--		val = xe_gt_mcr_unicast_read(gt, EU_ATT(row), group, instance);
-+		if (present)
-+			val = xe_gt_mcr_unicast_read(gt, EU_ATT(row), group, instance);
-+		else
-+			val = 0;
- 
- 		memcpy(&iter->bits[iter->i], &val, sizeof(val));
- 		iter->i += sizeof(val);
-diff --git a/drivers/gpu/drm/xe/xe_gt_debug.h b/drivers/gpu/drm/xe/xe_gt_debug.h
-index 42501b397..d91d1f27b 100644
---- a/drivers/gpu/drm/xe/xe_gt_debug.h
-+++ b/drivers/gpu/drm/xe/xe_gt_debug.h
-@@ -12,6 +12,13 @@
- #define XE_GT_EU_ATT_ROWS 2u
- 
- int xe_gt_eu_threads_needing_attention(struct xe_gt *gt);
-+int xe_gt_foreach_dss_group_instance(struct xe_gt *gt,
-+				     int (*fn)(struct xe_gt *gt,
-+					       void *data,
-+					       u16 group,
-+					       u16 instance,
-+					       bool present),
-+				     void *data);
- 
- int xe_gt_eu_attention_bitmap_size(struct xe_gt *gt);
- int xe_gt_eu_attention_bitmap(struct xe_gt *gt, u8 *bits,
+ 	/*
+diff --git a/drivers/gpu/drm/xe/xe_oa.h b/drivers/gpu/drm/xe/xe_oa.h
+index e510826f9efc..e40a6c418788 100644
+--- a/drivers/gpu/drm/xe/xe_oa.h
++++ b/drivers/gpu/drm/xe/xe_oa.h
+@@ -17,6 +17,7 @@ struct xe_hw_engine;
+ int xe_oa_init(struct xe_device *xe);
+ int xe_oa_register(struct xe_device *xe);
+ int xe_oa_stream_open_ioctl(struct drm_device *dev, u64 data, struct drm_file *file);
++bool xe_oa_stream_active(struct xe_device *xe);
+ int xe_oa_add_config_ioctl(struct drm_device *dev, u64 data, struct drm_file *file);
+ int xe_oa_remove_config_ioctl(struct drm_device *dev, u64 data, struct drm_file *file);
+ u32 xe_oa_timestamp_frequency(struct xe_gt *gt);
 diff --git a/include/uapi/drm/xe_drm_eudebug.h b/include/uapi/drm/xe_drm_eudebug.h
-index eff924361..3315aa887 100644
+index 05e63a0f1edd..fdc2dede28fc 100644
 --- a/include/uapi/drm/xe_drm_eudebug.h
 +++ b/include/uapi/drm/xe_drm_eudebug.h
-@@ -17,7 +17,8 @@ extern "C" {
-  *
-  * This ioctl is available in debug version 1.
-  */
--#define DRM_XE_EUDEBUG_IOCTL_READ_EVENT _IO('j', 0x0)
-+#define DRM_XE_EUDEBUG_IOCTL_READ_EVENT		_IO('j', 0x0)
-+#define DRM_XE_EUDEBUG_IOCTL_EU_CONTROL		_IOWR('j', 0x2, struct drm_xe_eudebug_eu_control)
+@@ -41,6 +41,7 @@ extern "C" {
+ #define DRM_XE_EUDEBUG_IOCTL_READ_EVENT		_IOWR('j', 0x40, struct drm_xe_eudebug_event)
+ #define DRM_XE_EUDEBUG_IOCTL_ACK_EVENT		_IOW('j', 0x41, struct drm_xe_eudebug_ack)
+ #define DRM_XE_EUDEBUG_IOCTL_VM_OPEN		_IOW('j', 0x42, struct drm_xe_eudebug_vm_open)
++#define DRM_XE_EUDEBUG_IOCTL_EU_CONTROL		_IOWR('j', 0x43, struct drm_xe_eudebug_eu_control)
  
- /* XXX: Document events to match their internal counterparts when moved to xe_drm.h */
- struct drm_xe_eudebug_event {
-@@ -76,6 +77,24 @@ struct drm_xe_eudebug_event_eu_attention {
- 	__u8 bitmask[];
+ /**
+  * struct drm_xe_eudebug_event - Base type of event delivered by xe_eudebug.
+@@ -408,6 +409,73 @@ struct drm_xe_eudebug_vm_open {
+ 	__u64 timeout_ns;
  };
  
++/**
++ * struct drm_xe_eudebug_eu_control - Control EU states
++ *
++ * Issue commands to execution units in hardware.
++ *
++ * With DRM_XE_EUDEBUG_IOCTL_EU_CONTROL debugger can
++ * interrupt all threads on execution units, query thread
++ * state and resume execution.
++ *
++ * :c:member:`drm_xe_eudebug_eu_control.seqno`
++ * will be updated to the timeline point when
++ * the command was issued.
++ *
++ * :c:member:`drm_xe_eudebug_eu_control.cmd` can
++ * be following:
++ *
++ * *DRM_XE_EUDEBUG_EU_CONTROL_CMD_INTERRUPT_ALL*
++ *  will instruct hardware to stop all threads on EUs
++ *  for exec_queue:lrc. This command takes no bitmask, so
++ *  :c:member:`drm_xe_eudebug_eu_control.bitmask_size`
++ *  must be set to zero.
++ *
++ * *DRM_XE_EUDEBUG_EU_CONTROL_CMD_STOPPED*
++ *  returns the bitmask for threads that are
++ *  in so called attention state.
++ *
++ * *DRM_XE_EUDEBUG_EU_CONTROL_CMD_RESUME*
++ *  resumes the threads whose bit is set in the bitmask.
++ *
++ */
 +struct drm_xe_eudebug_eu_control {
-+	__u64 client_handle;
-+
++	/** @cmd: Command for execution units */
 +#define DRM_XE_EUDEBUG_EU_CONTROL_CMD_INTERRUPT_ALL	0
 +#define DRM_XE_EUDEBUG_EU_CONTROL_CMD_STOPPED		1
 +#define DRM_XE_EUDEBUG_EU_CONTROL_CMD_RESUME		2
 +	__u32 cmd;
++
++	/** @flags: Flags, must be set to zero */
 +	__u32 flags;
 +
++	/** @seqno: Seqno, must be set to zero */
 +	__u64 seqno;
 +
++	/** @exec_queue_handle: Exec queue handle for the command */
 +	__u64 exec_queue_handle;
++
++	/** @lrc_handle: LRC handle for the command */
 +	__u64 lrc_handle;
++
++	/** @reserved: Reserved field, must be set to zero */
 +	__u32 reserved;
++
++	/**
++	 * @bitmask_size: Bitmask size in bytes
++	 *
++	 * Only the leading bytes that fit are used. If this differs from
++	 * the size the hardware bitmask needs, it is overwritten with that
++	 * size on return, so a short buffer can be grown and the command
++	 * retried. RESUME does not take a short buffer: it fails with
++	 * -EINVAL and resumes nothing, but still reports the size.
++	 */
 +	__u32 bitmask_size;
++
++	/** @bitmask_ptr: Bitmask pointer, each bit is one thread */
 +	__u64 bitmask_ptr;
 +};
 +

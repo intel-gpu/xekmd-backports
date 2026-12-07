@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Maciej Patelczyk <maciej.patelczyk@intel.com>
+Date: Wed, 16 Dec 2026 12:18:24 +0100
+Subject: [PATCH] fixup! drm/xe/eudebug/xe3p: Per context debugging support
+
+For Xe3p exec_queue can have a multi-queue and eudebug property
+combined together. This is because from this generation eudebug
+is per context and does not require RUNALONE feature.
+
+Suggested-by: Jakub Legowski <jakub.legowski@intel.com>
+Signed-off-by: Maciej Patelczyk <maciej.patelczyk@intel.com>
+(cherry-picked from commit bd1b4d1fd1c65fb72846c73f1c5b7a5f57c54b98 eudebug-v11-xe3p-prelim)
+Signed-off-by: Kanaka Raju Nayana <kanaka.raju.nayana@intel.com>
+---
+ drivers/gpu/drm/xe/xe_exec_queue.c | 21 +++++++++------------
+ 1 file changed, 9 insertions(+), 12 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_exec_queue.c b/drivers/gpu/drm/xe/xe_exec_queue.c
+index 3d1ccea5d356..985e7e8d8036 100644
+--- a/drivers/gpu/drm/xe/xe_exec_queue.c
++++ b/drivers/gpu/drm/xe/xe_exec_queue.c
+@@ -1262,7 +1262,15 @@ static int exec_queue_user_ext_check(struct xe_exec_queue *q, u64 properties)
+ 				  BIT_ULL(DRM_XE_EXEC_QUEUE_SET_PROPERTY_MULTI_QUEUE_PRIORITY);
+ 
+ 	/*
+-	 * Only MULTI_QUEUE_PRIORITY property is valid for secondary queues of a
++	 * Multi-queue is enabled only for Xe3p+ (see xe_pci.c multi_queue_engine_class_mask).
++	 * For Xe3p+ eudebug with multi-queue is a valid combination.
++	 */
++	if (xe_device_eudebug_uses_guc(xe))
++		secondary_queue_valid_props |=
++			PRELIM_PROPERTY_BIT(PRELIM_DRM_XE_EXEC_QUEUE_SET_PROPERTY_EUDEBUG);
++
++	/*
++	 * Only MULTI_QUEUE_PRIORITY & EUDEBUG properties are valid for secondary queues of a
+ 	 * multi-queue group.
+ 	 */
+ 	if (xe_exec_queue_is_multi_queue_secondary(q) &&
+@@ -1290,17 +1298,6 @@ static int exec_queue_user_ext_check(struct xe_exec_queue *q, u64 properties)
+ 			 (properties & BIT_ULL(DRM_XE_EXEC_QUEUE_SET_PROPERTY_PXP_TYPE))))
+ 		return -EINVAL;
+ 
+-	/*
+-	 * EUDEBUG turns on runalone, which lets a single engine of the group
+-	 * execute at a time, while a multi-queue group is there to run several
+-	 * in parallel. Reject the combination. Testing the property mask
+-	 * covers the primary as well, and does not depend on the order in
+-	 * which userspace chained the extensions.
+-	 */
+-	if (XE_IOCTL_DBG(xe, (properties & PRELIM_PROPERTY_BIT(PRELIM_DRM_XE_EXEC_QUEUE_SET_PROPERTY_EUDEBUG)) &&
+-			 (properties & BIT_ULL(DRM_XE_EXEC_QUEUE_SET_PROPERTY_MULTI_GROUP))))
+-		return -EINVAL;
+-
+ 	return 0;
+ }
+ 
+-- 
+2.43.0
+

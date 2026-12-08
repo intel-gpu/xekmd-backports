@@ -40,6 +40,14 @@ This format provides direct traceability to the Xe KMD Backport and OOT-backport
 
 | Release version | Source | SHA | Commit header |
 |---|---|---|---|
+| `xebr_v7.3.26_261118.20` | | | |
+| | oot-backport/main | [`31e8a157b`](<https://github.com/intel-gpu/xekmd-backports/commit/31e8a157bc3a3c9ea438d5cb720fba87bb2f106f>) | autotools/m4: Fix shmem_writeout() probe failing on unused variable |
+| | ML v2 | [Patchwork](<https://patchwork.freedesktop.org/series/173403/#rev2>) | &#91;TEMP&#93; drm/xe/i2c: Expose AMC Alert reason sysfs |
+| | linux-next | [`6ea79c76b`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=6ea79c76b15dc90a6fe269971dc93637d0537370>) | drm/xe: Request cold-reset recovery on AMC CATERR alert |
+| | linux-next | [`10ba9b264`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=10ba9b264e0a55032ef942076826bdb8637953ff>) | drm/xe: Request cold-reset recovery on AMC OOB request alert |
+| | linux-next | [`bb93eb93d`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=bb93eb93dcbd0aadb861e1d083cce86673b822e2>) | drm/xe: Request cold-reset recovery on AMC thermal trip alert |
+| | linux-next | [`c6fe3bf08`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=c6fe3bf08f392a35849e4eedba17ebacdd8d122d>) | drm/xe: Request vendor recovery for AMC firmware download alert |
+| | linux-next | [`a7203f339`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=a7203f33910e05f4824bd06a172655563e0be6e5>) | drm/xe/i2c: Expose AMC alert reason through sysfs |
 | `xebr_v7.3.25_261118.19` | | | |
 | | linux-next | [`2868e2fa6`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=2868e2fa60eb7eaa7ef80cdd11f887e2947ebaa3>) | drm/xe/cri: Increase default CCS preempt timeout to 7.5s |
 | | linux-next | [`71b89ce9f`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=71b89ce9fc48ad6364b62a3ae024fee6169a0e3f>) | drm/xe/guc: Scale suspend wait timeout with preempt timeout |

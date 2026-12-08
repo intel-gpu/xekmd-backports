@@ -37,7 +37,8 @@ usage () {
           echo "Usage: $0 [-c|--create-tree] [-d|--delete-tree] [-r|--reset-tree]"
           echo ""
           echo "Options:"
-          echo "  -c, --create-tree                   Create kernel tree based on given option <base/features/oot>"
+          echo "  -c, --create-tree                   Create kernel tree based on given option <base/features/oot/xfile>"
+          echo "                                      xfile: features plus the # xFile section"
           echo "  -d, --delete-tree    	      		Delete the tree"
           echo "  -r, --reset-tree    	      		Delete the existing tree and re-create it"
           echo "  -o, --override    	      		Overrides the existing tree"
@@ -47,9 +48,17 @@ usage () {
 apply_patches() {
 	echo "Applying local patches"
 	echo "Flavor: $flavor"
+	skip_section=0
 	while read p; do
 		if [[ "$p" =~ ^\# ]]; then
 			patch_category=$(echo $p | tr -d "#" | xargs)
+			# xFile patches are only applied with the xfile flavor
+			if [[ "$patch_category" == "xFile" && "$flavor" != "xfile" ]]; then
+				echo "Skipping xFile patches (use -c xfile to apply them)" >&2
+				skip_section=1
+				continue
+			fi
+			skip_section=0
 
 			case "$flavor" in
 				base)
@@ -62,8 +71,8 @@ apply_patches() {
 						break
 					fi
 					;;
-				""|features)
-					# Default or features: Apply everything EXCEPT oot
+				""|features|xfile)
+					# Default, features or xfile: Apply everything EXCEPT oot
 					if [[ "$patch_category" != "oot" ]]; then
 						echo $p | tr -d "#" | (read name; echo "Applying $name patches..!" >&2)
 						continue
@@ -80,13 +89,13 @@ apply_patches() {
 				*)
 					# Invalid flavor provided
 					echo "ERROR: Flavor '$flavor' is not listed"
-					echo "Supported flavors are: base, features (default), oot"
+					echo "Supported flavors are: base, features (default), oot, xfile"
 					echo "Please check README for more information"
 					usage
 					exit 1
 					;;
 			esac
-		else
+		elif [ $skip_section -eq 0 ]; then
 			git am -q -s --keep-non-patch "$WORKING_DIR/$p"
 			if [ $? -ne 0 ]; then
 				echo "Failed to apply patch $p"

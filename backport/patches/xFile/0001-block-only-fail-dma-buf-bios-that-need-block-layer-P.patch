@@ -1,0 +1,62 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kyle Bader <kbader@ibm.com>
+Date: Thu, 29 Oct 2026 15:58:21 +0000
+Subject: block: only fail dma-buf bios that need block layer PI
+
+All dma-buf (P2P) I/O to a device with integrity data is rejected
+today, at registration and in blk_mq_submit_bio(). Only a bio for which
+the block layer generates or verifies PI needs that. The block layer
+then walks the bio_vecs, and a dma-buf bio has none.
+
+Reject only those bios, and remove the check at registration. Then a
+submitter that attaches its own PI, for example with
+IORING_RW_ATTR_FLAG_PI, can do dma-buf I/O to such a device.
+
+Link: https://lore.kernel.org/all/bbb87d6b-b7a3-487a-8be4-27f3f9ce4a1b@samsung.com/
+Assisted-by: LLM
+Reviewed-by: Anuj Gupta <anuj20.g@samsung.com>
+Signed-off-by: Kyle Bader <kbader@ibm.com>
+Reviewed-by: Christoph Hellwig <hch@lst.de>
+Reviewed-by: Pavel Begunkov <asml.silence@gmail.com>
+Link: https://patch.msgid.link/20261029155821.2983229-1-kbader@redhat.com
+Signed-off-by: Jens Axboe <axboe@kernel.dk>
+(backported from commit d734b6433b2fd248bc25a2ea1fa60c34b40ba15c mainline)
+---
+ block/blk-mq.c | 9 ++++++++-
+ block/fops.c   | 2 --
+ 2 files changed, 8 insertions(+), 3 deletions(-)
+
+diff --git a/block/blk-mq.c b/block/blk-mq.c
+index f0e1a2cd3..a5b1bedef 100644
+--- a/block/blk-mq.c
++++ b/block/blk-mq.c
+@@ -3149,8 +3149,15 @@ void blk_mq_submit_bio(struct bio *bio)
+ 		goto queue_exit;
+ 	}
+ 
++	/*
++	 * The block layer cannot generate or verify PI for a dma-buf bio, as
++	 * that walks the data pages.  Only fail the bio if it needs that, not
++	 * if the submitter attached its own integrity payload or if PI
++	 * generation or verification is turned off for the device.
++	 */
+ 	if (unlikely(op_is_dmabuf(bio->bi_opf) &&
+-		     bdev_has_integrity_csum(bio->bi_bdev))) {
++		     bdev_has_integrity_csum(bio->bi_bdev) &&
++		     (bio_integrity_action(bio) & BI_ACT_CHECK))) {
+ 		bio_endio_status(bio, BLK_STS_NOTSUPP);
+ 		goto queue_exit;
+ 	}
+diff --git a/block/fops.c b/block/fops.c
+index 585d583cb..c73106312 100644
+--- a/block/fops.c
++++ b/block/fops.c
+@@ -952,8 +952,6 @@ static int blkdev_init_dma_buf_io_ctx(struct file *file,
+ 		return -EINVAL;
+ 	if (!disk->fops->init_dma_buf_io_ctx)
+ 		return -EOPNOTSUPP;
+-	if (bdev_has_integrity_csum(bdev))
+-		return -EOPNOTSUPP;
+ 	return disk->fops->init_dma_buf_io_ctx(bdev, ctx);
+ }
+ 

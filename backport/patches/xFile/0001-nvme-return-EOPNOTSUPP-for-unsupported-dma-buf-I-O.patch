@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Anuj Gupta <anuj20.g@samsung.com>
+Date: Fri, 30 Oct 2026 17:33:00 +0530
+Subject: nvme: return -EOPNOTSUPP for unsupported dma-buf I/O
+
+dma_buf_io_ctx_create() uses -EOPNOTSUPP when a file cannot create a
+dma-buf I/O context. NVMe currently returns -EINVAL when the namespace's
+transport does not implement ->init_dma_buf_io_ctx, making fabrics
+namespaces report an invalid argument for an unsupported operation.
+
+Return -EOPNOTSUPP instead.
+
+Fixes: ce5e386c1108 ("nvme-pci: implement dma-buf backed requests")
+Signed-off-by: Anuj Gupta <anuj20.g@samsung.com>
+Signed-off-by: Tushar Gohad <tushar.gohad@intel.com>
+(backported from commit d0acde736d506dcf8cc72f7b23f8d3211e93e75f https://github.com/tsg-/xFileLinux 7.4-rc6-nvme-dmabuf-fs-v3)
+---
+ drivers/nvme/host/core.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/nvme/host/core.c b/drivers/nvme/host/core.c
+index 2f9b2262f..7421b9ca0 100644
+--- a/drivers/nvme/host/core.c
++++ b/drivers/nvme/host/core.c
+@@ -2715,7 +2715,7 @@ static int nvme_init_dma_buf_io_ctx(struct block_device *bdev,
+ 	struct nvme_ctrl *ctrl = ns->ctrl;
+ 
+ 	if (!ctrl->ops->init_dma_buf_io_ctx)
+-		return -EINVAL;
++		return -EOPNOTSUPP;
+ 	return ctrl->ops->init_dma_buf_io_ctx(ctrl, ctx);
+ }
+ 

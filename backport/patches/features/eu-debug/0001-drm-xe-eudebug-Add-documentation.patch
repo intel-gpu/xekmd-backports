@@ -1,0 +1,125 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mika Kuoppala <mika.kuoppala@linux.intel.com>
+Date: Tue, 20 Jan 2026 11:48:23 +0200
+Subject: [PATCH] drm/xe/eudebug: Add documentation
+
+Add core documentation for connection setup and events.
+Follow-up patches can then incrementally add their workings.
+
+Signed-off-by: Mika Kuoppala <mika.kuoppala@linux.intel.com>
+(cherry-picked from commit 03f7a4a11fda8e8897a988c022ce23295c8f1aaf eudebug-v11-xe3p-prelim)
+Signed-off-by: Kanaka Raju Nayana <kanaka.raju.nayana@intel.com>
+---
+ Documentation/gpu/xe/index.rst      |  1 +
+ Documentation/gpu/xe/xe_eudebug.rst | 56 +++++++++++++++++++++++++++++
+ drivers/gpu/drm/xe/xe_eudebug.c     | 19 ++++++++++
+ 3 files changed, 76 insertions(+)
+ create mode 100644 Documentation/gpu/xe/xe_eudebug.rst
+
+diff --git a/Documentation/gpu/xe/index.rst b/Documentation/gpu/xe/index.rst
+index 0247a255f..8d4abdfe7 100644
+--- a/Documentation/gpu/xe/index.rst
++++ b/Documentation/gpu/xe/index.rst
+@@ -30,6 +30,7 @@ The display, or :ref:`drm-kms`, support for drm/xe is provided by
+    xe_firmware
+    xe_tile
+    xe_debugging
++   xe_eudebug
+    xe_devcoredump
+    xe_device
+    xe-drm-usage-stats.rst
+diff --git a/Documentation/gpu/xe/xe_eudebug.rst b/Documentation/gpu/xe/xe_eudebug.rst
+new file mode 100644
+index 000000000..a73f8bd9a
+--- /dev/null
++++ b/Documentation/gpu/xe/xe_eudebug.rst
+@@ -0,0 +1,56 @@
++.. SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++
++===================================
++Xe EU Debug (eudebug)
++===================================
++
++.. The uapi header is also included in full by driver-uapi.rst, so keep
++   the structs pulled in here out of the global C namespace to avoid
++   duplicate declaration warnings.
++
++.. c:namespace:: xe_eudebug
++
++Overview
++========
++
++The EU Debug (eudebug) subsystem provides an interface for debugging
++Execution Unit (EU) workloads on Intel Xe GPUs, independently from
++CPU process debugging. This enables tools like GDB (via gdbserver-intelgt)
++to debug GPU compute workloads through the Level-Zero Debug API.
++In practice, this allows SYCL/DPC++ workloads submitted by the
++compute-runtime to be debugged interactively.
++
++
++Connection Establishment
++========================
++
++.. kernel-doc:: drivers/gpu/drm/xe/xe_eudebug.c
++   :doc: Connection Establishment
++
++Events
++======
++
++.. kernel-doc:: drivers/gpu/drm/xe/xe_eudebug.c
++   :doc: Events
++
++Reading Events
++--------------
++
++.. kernel-doc:: include/uapi/drm/xe_drm_eudebug.h
++   :doc: DRM_XE_EUDEBUG_IOCTL_READ_EVENT
++
++Base Event Header
++-----------------
++
++The debugger receives events with the DRM_XE_EUDEBUG_IOCTL_READ_EVENT
++ioctl on the eudebug file descriptor. Every event has
++:c:type:`drm_xe_eudebug_event` as a header.
++
++.. kernel-doc:: include/uapi/drm/xe_drm_eudebug.h
++   :identifiers: drm_xe_eudebug_event
++
++Resource Event Types
++--------------------
++
++.. kernel-doc:: include/uapi/drm/xe_drm_eudebug.h
++   :identifiers: drm_xe_eudebug_event_vm
+diff --git a/drivers/gpu/drm/xe/xe_eudebug.c b/drivers/gpu/drm/xe/xe_eudebug.c
+index 0a57d99fc..61572c006 100644
+--- a/drivers/gpu/drm/xe/xe_eudebug.c
++++ b/drivers/gpu/drm/xe/xe_eudebug.c
+@@ -19,6 +19,25 @@
+ #include "xe_macros.h"
+ #include "xe_vm.h"
+ 
++/**
++ * DOC: Connection Establishment
++ *
++ * To debug a target DRM client, the debugger must first establish
++ * a connection using :c:type:`drm_xe_eudebug_connect`.
++ *
++ */
++
++/**
++ * DOC: Events
++ *
++ * Resource creation/destruction and hardware state changes are
++ * delivered as events to the debugger.
++ *
++ * To read an event, ioctl DRM_XE_EUDEBUG_IOCTL_READ_EVENT command
++ * can be issued with prefilled :c:type:`drm_xe_eudebug_event` as argument.
++ *
++ */
++
+ #define cast_event(T, event) container_of((event), typeof(*(T)), base)
+ 
+ static const struct rhashtable_params rhash_res = {
+-- 
+2.43.0
+

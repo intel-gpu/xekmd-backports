@@ -1,40 +1,42 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Mika Kuoppala <mika.kuoppala@linux.intel.com>
-Date: Mon, 1 Dec 2025 14:30:12 +0100
+Date: Thu, 28 Aug 2025 16:24:00 +0300
 Subject: [PATCH] drm/xe/eudebug: Mark guc contexts as debuggable
 
-We need to inform to guc which contexts are debuggable
-as their handling is different from ordinary contexts.
+Inform the GuC which contexts are debuggable, as their
+handling differs from ordinary contexts.
 
 v2: void return, use xe_gt_dbg, no need for lrc (Matt)
 v3: add the workaround enabling (Daniele)
 v4: version needed to 70.49.4
 v5: bail out early before registering eq (Daniele)
-v6: export xe_guc_eu_kernel_debug() (Mika)
+v6: export the guc action for future (Mika)
+v7: remove redundant xe_gt_info (Sashiko)
 
 Cc: Matthew Brost <matthew.brost@intel.com>
 Cc: Lucas De Marchi <lucas.demarchi@intel.com>
 Cc: Daniele Ceraolo Spurio <daniele.ceraolospurio@intel.com>
 Cc: Jan Sokolowski <jan.sokolowski@intel.com>
-Co-developed-by: Dominik Grzegorzek <dominik.grzegorzek@intel.com>
-Co-developed-by: Maciej Patelczyk <maciej.patelczyk@intel.com>
+Signed-off-by: Dominik Grzegorzek <dominik.grzegorzek@intel.com>
+Signed-off-by: Maciej Patelczyk <maciej.patelczyk@intel.com>
+Signed-off-by: Mika Kuoppala <mika.kuoppala@linux.intel.com>
 Reviewed-by: Daniele Ceraolo Spurio <daniele.ceraolospurio@intel.com>
-(backported from commit 61301ec0a4dbece6160ea1012f7bdd56e49a8207 eudebug-v3-xe3p-prelim)
-Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
+(cherry-picked from commit b149ae2d99f0061cae560c1c58b582aa0d70e9dc eudebug-v11-xe3p-prelim)
+Signed-off-by: Kanaka Raju Nayana <kanaka.raju.nayana@intel.com>
 ---
- drivers/gpu/drm/xe/abi/guc_actions_abi.h |  4 +++
+ drivers/gpu/drm/xe/abi/guc_actions_abi.h |  5 ++++
  drivers/gpu/drm/xe/abi/guc_klvs_abi.h    |  1 +
  drivers/gpu/drm/xe/xe_exec_queue.c       |  5 ++++
- drivers/gpu/drm/xe/xe_guc.c              | 17 +++++++++++++
- drivers/gpu/drm/xe/xe_guc.h              |  3 +++
- drivers/gpu/drm/xe/xe_guc_ads.c          | 17 +++++++++++++
- drivers/gpu/drm/xe/xe_guc_submit.c       | 31 ++++++++++++++++++++++++
- drivers/gpu/drm/xe/xe_guc_submit.h       |  1 +
+ drivers/gpu/drm/xe/xe_guc.c              | 15 +++++++++++
+ drivers/gpu/drm/xe/xe_guc.h              |  6 +++++
+ drivers/gpu/drm/xe/xe_guc_ads.c          |  5 ++++
+ drivers/gpu/drm/xe/xe_guc_submit.c       | 34 ++++++++++++++++++++++++
  drivers/gpu/drm/xe/xe_wa_oob.rules       |  2 ++
- 9 files changed, 81 insertions(+)
+ include/uapi/drm/xe_drm.h                |  5 ++--
+ 9 files changed, 76 insertions(+), 2 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/abi/guc_actions_abi.h b/drivers/gpu/drm/xe/abi/guc_actions_abi.h
-index f5c9b3703..76b3c6167 100644
+index f5c9b3703..48ba41fd8 100644
 --- a/drivers/gpu/drm/xe/abi/guc_actions_abi.h
 +++ b/drivers/gpu/drm/xe/abi/guc_actions_abi.h
 @@ -162,6 +162,7 @@ enum xe_guc_action {
@@ -45,13 +47,14 @@ index f5c9b3703..76b3c6167 100644
  	XE_GUC_ACTION_TEST_G2G_SEND = 0xF001,
  	XE_GUC_ACTION_TEST_G2G_RECV = 0xF002,
  	XE_GUC_ACTION_LIMIT
-@@ -285,4 +286,7 @@ enum xe_guc_g2g_type {
+@@ -285,4 +286,8 @@ enum xe_guc_g2g_type {
  /* invalid type for XE_GUC_ACTION_NOTIFY_MEMORY_CAT_ERROR */
  #define XE_GUC_CAT_ERR_TYPE_INVALID 0xdeadbeef
  
-+enum  xe_guc_eu_kernel_debug_request_type {
++enum xe_guc_eu_kernel_debug_request_type {
 +	XE_GUC_EU_KERNEL_DEBUG_ENABLE = 0x3,
 +};
++
  #endif
 diff --git a/drivers/gpu/drm/xe/abi/guc_klvs_abi.h b/drivers/gpu/drm/xe/abi/guc_klvs_abi.h
 index 4bcdc1a96..147a1d0a1 100644
@@ -66,7 +69,7 @@ index 4bcdc1a96..147a1d0a1 100644
  	GUC_WA_KLV_REMAP_RANGED_TLB_INV							= 0x900f,
  	GUC_WA_KLV_IGNORE_MMIO_READ_SEM_TOKEN_64					= 0x9010,
 diff --git a/drivers/gpu/drm/xe/xe_exec_queue.c b/drivers/gpu/drm/xe/xe_exec_queue.c
-index d1a8e0910..06e017560 100644
+index 0acfa0fba..8ff84a0ca 100644
 --- a/drivers/gpu/drm/xe/xe_exec_queue.c
 +++ b/drivers/gpu/drm/xe/xe_exec_queue.c
 @@ -19,6 +19,7 @@
@@ -83,60 +86,68 @@ index d1a8e0910..06e017560 100644
  	const u64 known_flags = DRM_XE_EXEC_QUEUE_EUDEBUG_FLAG_ENABLE;
 +	struct xe_guc *guc = &q->gt->uc.guc;
  
- 	if (XE_IOCTL_DBG(xe, (q->class != XE_ENGINE_CLASS_RENDER &&
- 			      q->class != XE_ENGINE_CLASS_COMPUTE)))
-@@ -1073,6 +1075,9 @@ static int exec_queue_set_eudebug(struct xe_device *xe, struct xe_exec_queue *q,
+ 	if (XE_IOCTL_DBG(xe, !xe_engine_supports_eudebug(q->class)))
+ 		return -EINVAL;
+@@ -1072,6 +1074,9 @@ static int exec_queue_set_eudebug(struct xe_device *xe, struct xe_exec_queue *q,
  	if (XE_IOCTL_DBG(xe, !IS_ENABLED(CONFIG_DRM_XE_EUDEBUG)))
  		return -EOPNOTSUPP;
  
 +	if (XE_IOCTL_DBG(xe, !xe_guc_has_debug_contexts(guc)))
 +		return -EOPNOTSUPP;
 +
- 	if (XE_IOCTL_DBG(xe, !xe_exec_queue_is_lr(q)))
- 		return -EINVAL;
  	/*
+ 	 * The preemption timeout below is infinite, which is only safe where
+ 	 * no dma-fence waits for the queue to be preempted: a fault mode vm
 diff --git a/drivers/gpu/drm/xe/xe_guc.c b/drivers/gpu/drm/xe/xe_guc.c
-index 6b94bbb4f..238b1d61a 100644
+index 9864773e7..f3acbd95a 100644
 --- a/drivers/gpu/drm/xe/xe_guc.c
 +++ b/drivers/gpu/drm/xe/xe_guc.c
-@@ -1934,6 +1934,23 @@ u16 xe_hwe_guc_logical_instance(struct xe_hw_engine *hwe)
+@@ -818,6 +818,13 @@ int xe_guc_init(struct xe_guc *guc)
+ 		return 0;
+ 	}
+ 
++	if (IS_ENABLED(CONFIG_DRM_XE_EUDEBUG) && XE_GT_WA(gt, 14022766366) &&
++	    !xe_guc_has_debug_contexts(guc))
++		xe_gt_info(gt, "eudebug needs GuC version %u.%u.%u or greater\n",
++			   XE_GUC_VER_DEBUG_CONTEXTS_MAJOR,
++			   XE_GUC_VER_DEBUG_CONTEXTS_MINOR,
++			   XE_GUC_VER_DEBUG_CONTEXTS_PATCH);
++
+ 	ret = xe_guc_log_init(&guc->log);
+ 	if (ret)
+ 		goto out;
+@@ -1948,6 +1955,14 @@ u16 xe_hwe_guc_logical_instance(struct xe_hw_engine *hwe)
  	return hwe->logical_instance;
  }
  
 +bool xe_guc_has_debug_contexts(struct xe_guc *guc)
 +{
-+	const struct xe_uc_fw_version required = XE_UC_FW_VERSION_DEBUG_CONTEXTS;
-+	struct xe_uc_fw_version *version = &guc->fw.versions.found[XE_UC_FW_VER_RELEASE];
-+	struct xe_gt *gt = guc_to_gt(guc);
-+
-+	if (MAKE_GUC_VER_STRUCT(*version) < MAKE_GUC_VER_STRUCT(required)) {
-+		xe_gt_info(gt,
-+			   "debug context unsupported in GuC interface v%u.%u.%u, need v%u.%u.%u or higher\n",
-+			   version->major, version->minor, version->patch, required.major,
-+			   required.minor, required.patch);
-+		return false;
-+	}
-+
-+	return true;
++	return GUC_FIRMWARE_VER_AT_LEAST(guc,
++					 XE_GUC_VER_DEBUG_CONTEXTS_MAJOR,
++					 XE_GUC_VER_DEBUG_CONTEXTS_MINOR,
++					 XE_GUC_VER_DEBUG_CONTEXTS_PATCH);
 +}
 +
  #if IS_ENABLED(CONFIG_DRM_XE_KUNIT_TEST)
  #include "tests/xe_guc_g2g_test.c"
  #endif
 diff --git a/drivers/gpu/drm/xe/xe_guc.h b/drivers/gpu/drm/xe/xe_guc.h
-index 02e1dd4aa..0389018b4 100644
+index 02e1dd4aa..72b395e9c 100644
 --- a/drivers/gpu/drm/xe/xe_guc.h
 +++ b/drivers/gpu/drm/xe/xe_guc.h
-@@ -29,6 +29,8 @@
+@@ -29,6 +29,11 @@
  #define GUC_FIRMWARE_VER_AT_LEAST(guc, ver...) \
  	xe_guc_fw_version_at_least((guc), MAKE_GUC_VER_ARGS(ver))
  
-+#define XE_UC_FW_VERSION_DEBUG_CONTEXTS { .major = 70, .minor = 49, .patch = 4 }
++/* Lowest GuC version that knows how to handle debuggable contexts */
++#define XE_GUC_VER_DEBUG_CONTEXTS_MAJOR	70
++#define XE_GUC_VER_DEBUG_CONTEXTS_MINOR	49
++#define XE_GUC_VER_DEBUG_CONTEXTS_PATCH	4
 +
  struct drm_printer;
  
  void xe_guc_comm_init_early(struct xe_guc *guc);
-@@ -64,6 +66,7 @@ int xe_guc_start(struct xe_guc *guc);
+@@ -64,6 +69,7 @@ int xe_guc_start(struct xe_guc *guc);
  void xe_guc_wedge_declare(struct xe_guc *guc);
  bool xe_guc_using_main_gamctrl_queues(struct xe_guc *guc);
  bool xe_guc_has_paging_engine(struct xe_guc *guc);
@@ -145,42 +156,30 @@ index 02e1dd4aa..0389018b4 100644
  #if IS_ENABLED(CONFIG_DRM_XE_KUNIT_TEST)
  int xe_guc_g2g_test_notification(struct xe_guc *guc, u32 *payload, u32 len);
 diff --git a/drivers/gpu/drm/xe/xe_guc_ads.c b/drivers/gpu/drm/xe/xe_guc_ads.c
-index de51ac612..652ea0c3c 100644
+index de51ac612..a984710e1 100644
 --- a/drivers/gpu/drm/xe/xe_guc_ads.c
 +++ b/drivers/gpu/drm/xe/xe_guc_ads.c
-@@ -402,6 +402,23 @@ static void guc_waklv_init(struct xe_guc_ads *ads)
+@@ -402,6 +402,11 @@ static void guc_waklv_init(struct xe_guc_ads *ads)
  				 GUC_FEATURE_KLV_DISABLE_MULTI_QUEUE);
  	}
  
-+#if IS_ENABLED(CONFIG_DRM_XE_EUDEBUG)
-+	if (XE_GT_WA(gt, 14022766366)) {
-+		if (xe_guc_has_debug_contexts(&gt->uc.guc)) {
-+			guc_waklv_enable(ads, NULL, 0, &offset, &remain,
-+					 GUC_WA_KLV_RESET_DEP_ENGINES_ON_DEBUG_CTX_SWITCH);
-+		} else  {
-+			const struct xe_uc_fw_version required =
-+				XE_UC_FW_VERSION_DEBUG_CONTEXTS;
-+
-+			xe_gt_info(gt, "eudebug needs GuC version %u.%u.%u or greater\n",
-+				   required.major,
-+				   required.minor,
-+				   required.patch);
-+		}
-+	}
-+#endif
++	if (IS_ENABLED(CONFIG_DRM_XE_EUDEBUG) && XE_GT_WA(gt, 14022766366) &&
++	    xe_guc_has_debug_contexts(&gt->uc.guc))
++		guc_waklv_enable(ads, NULL, 0, &offset, &remain,
++				 GUC_WA_KLV_RESET_DEP_ENGINES_ON_DEBUG_CTX_SWITCH);
 +
  	size = guc_ads_waklv_size(ads) - remain;
  	if (!size)
  		return;
 diff --git a/drivers/gpu/drm/xe/xe_guc_submit.c b/drivers/gpu/drm/xe/xe_guc_submit.c
-index 61c90064b..cfaa6a589 100644
+index 20c44b060..94b3ef274 100644
 --- a/drivers/gpu/drm/xe/xe_guc_submit.c
 +++ b/drivers/gpu/drm/xe/xe_guc_submit.c
-@@ -1015,6 +1015,34 @@ static u32 xe_hwe_guc_logical_to_submit_mask(struct xe_hw_engine *hwe, u32 logic
+@@ -1018,6 +1018,37 @@ static u32 xe_hwe_guc_logical_to_submit_mask(struct xe_hw_engine *hwe, u32 logic
  	return logical_mask;
  }
  
-+int xe_guc_action_eu_kernel_debug(struct xe_guc *guc, u32 id, u32 cmd)
++static int guc_action_eu_kernel_debug(struct xe_guc *guc, u32 id, u32 cmd)
 +{
 +	const u32 action[] = {
 +		XE_GUC_ACTION_EU_KERNEL_DEBUG,
@@ -196,22 +195,25 @@ index 61c90064b..cfaa6a589 100644
 +static void set_eu_kernel_debug(struct xe_exec_queue *q)
 +{
 +	struct xe_guc *guc = exec_queue_to_guc(q);
-+	struct xe_gt *gt = q->hwe->gt;
++	struct xe_gt *gt = guc_to_gt(guc);
 +	int ret;
 +
-+	ret = xe_guc_action_eu_kernel_debug(guc, q->guc->id,
-+					    XE_GUC_EU_KERNEL_DEBUG_ENABLE);
++	ret = guc_action_eu_kernel_debug(guc, q->guc->id,
++					 XE_GUC_EU_KERNEL_DEBUG_ENABLE);
++
 +	if (ret)
-+		xe_gt_warn(gt, "GuC ctx=%u debug enabling failed with %d",
-+			   q->guc->id, ret);
++		xe_gt_err_ratelimited(gt,
++				      "GuC ctx=%u debug enabling failed with %d\n",
++				      q->guc->id, ret);
 +	else
-+		xe_gt_dbg(gt, "GuC ctx=%u enabled for debug", q->guc->id);
++		xe_gt_dbg(gt,
++			  "GuC ctx=%u debug enable requested\n", q->guc->id);
 +}
 +
  static void register_exec_queue(struct xe_exec_queue *q, int ctx_type)
  {
  	struct xe_guc *guc = exec_queue_to_guc(q);
-@@ -1076,6 +1104,9 @@ static void register_exec_queue(struct xe_exec_queue *q, int ctx_type)
+@@ -1079,6 +1110,9 @@ static void register_exec_queue(struct xe_exec_queue *q, int ctx_type)
  
  	if (xe_exec_queue_is_multi_queue_secondary(q))
  		guc_exec_queue_send_cgp_sync(q, CGP_SYNC_REGISTRATION);
@@ -221,30 +223,32 @@ index 61c90064b..cfaa6a589 100644
  }
  
  static u32 wq_space_until_wrap(struct xe_exec_queue *q)
-diff --git a/drivers/gpu/drm/xe/xe_guc_submit.h b/drivers/gpu/drm/xe/xe_guc_submit.h
-index ccade320d..e7a24f8ec 100644
---- a/drivers/gpu/drm/xe/xe_guc_submit.h
-+++ b/drivers/gpu/drm/xe/xe_guc_submit.h
-@@ -56,5 +56,6 @@ void xe_guc_register_vf_exec_queue(struct xe_exec_queue *q, int ctx_type);
- bool xe_guc_has_registered_mlrc_queues(struct xe_guc *guc);
- 
- int xe_guc_contexts_hwsp_rebase(struct xe_guc *guc, void *scratch);
-+int xe_guc_action_eu_kernel_debug(struct xe_guc *guc, u32 id, u32 cmd);
- 
- #endif
 diff --git a/drivers/gpu/drm/xe/xe_wa_oob.rules b/drivers/gpu/drm/xe/xe_wa_oob.rules
-index 29d65bee3..b74674ca3 100644
+index d9888b887..a214a01db 100644
 --- a/drivers/gpu/drm/xe/xe_wa_oob.rules
 +++ b/drivers/gpu/drm/xe/xe_wa_oob.rules
-@@ -61,6 +61,8 @@
- 		GRAPHICS_VERSION(3510), GRAPHICS_STEP(A0, B0)
- 18022722726	GRAPHICS_VERSION_RANGE(1250, 1274)
- 14015474168	PLATFORM(PVC)
+@@ -76,3 +76,5 @@
+ 14025941587	GRAPHICS_VERSION_RANGE(2001, 3511), FUNC(xe_rtp_match_not_sriov_vf)
+ 		MEDIA_VERSION_RANGE(1301, 3503), FUNC(xe_rtp_match_not_sriov_vf)
+ 16030224309	GRAPHICS_VERSION_RANGE(3510, 3511)
 +14022766366	GRAPHICS_VERSION_RANGE(2001, 2004)
 +		GRAPHICS_VERSION_RANGE(3000, 3005)
- 
- 15015404425_disable	PLATFORM(PANTHERLAKE), MEDIA_STEP(B0, FOREVER)
- 16026007364    MEDIA_VERSION(3000)
+diff --git a/include/uapi/drm/xe_drm.h b/include/uapi/drm/xe_drm.h
+index 1a157bf15..759e76b7a 100644
+--- a/include/uapi/drm/xe_drm.h
++++ b/include/uapi/drm/xe_drm.h
+@@ -1404,8 +1404,9 @@ struct drm_xe_vm_get_property {
+  *    %DRM_XE_VM_CREATE_FLAG_FAULT_MODE,
+  *    not combined with %DRM_XE_EXEC_QUEUE_SET_PROPERTY_PXP_TYPE or
+  *    %DRM_XE_EXEC_QUEUE_SET_PROPERTY_MULTI_GROUP. Fails with
+- *    -EOPNOTSUPP if the kernel is built without CONFIG_DRM_XE_EUDEBUG,
+- *    and with -EPERM if eudebug is not enabled through sysfs.
++ *    -EOPNOTSUPP if the kernel is built without CONFIG_DRM_XE_EUDEBUG
++ *    or the GuC does not support debug contexts, and with -EPERM if
++ *    eudebug is not enabled through sysfs.
+  *
+  * The example below shows how to use &struct drm_xe_exec_queue_create to create
+  * a simple exec_queue (no parallel submission) of class
 -- 
 2.43.0
 

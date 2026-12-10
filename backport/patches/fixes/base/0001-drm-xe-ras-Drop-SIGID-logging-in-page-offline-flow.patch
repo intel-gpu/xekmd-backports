@@ -1,0 +1,119 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Riana Tauro <riana.tauro@intel.com>
+Date: Sun, 22 Nov 2026 21:00:17 +0530
+Subject: [PATCH] drm/xe/ras: Drop SIGID logging in page offline flow
+
+The page offline flow reports multiple SIGIDs for a single error,
+generating multiple CPERs. Drop the repeated SIGID logging and replace with
+xe_err or xe_dbg.
+
+Fixes: 12b427cf8bb0 ("drm/xe/xe_ras: Handle page offline requests for device memory ecc errors")
+Suggested-by: Mallesh Koujalagi <mallesh.koujalagi@intel.com>
+Signed-off-by: Riana Tauro <riana.tauro@intel.com>
+Reviewed-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+Link: https://patch.msgid.link/20261122153015.877434-5-riana.tauro@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+(cherry-picked from commit 08c6051626d74c4c9ff233cdf47e7532e9e6bbd9 drm-xe-next)
+Signed-off-by: SYS SEOS AUTOBACKPORT <sys_seos_autobackport@intel.com>
+---
+ drivers/gpu/drm/xe/xe_ras.c | 42 ++++++++++++-------------------------
+ 1 file changed, 13 insertions(+), 29 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_ras.c b/drivers/gpu/drm/xe/xe_ras.c
+index 6bf120d1c520..47f77bde44b4 100644
+--- a/drivers/gpu/drm/xe/xe_ras.c
++++ b/drivers/gpu/drm/xe/xe_ras.c
+@@ -276,13 +276,6 @@ static int send_page_offline_cmd(struct xe_device *xe, u64 page_address,
+ 	request.page_address = page_address;
+ 	request.action = action;
+ 
+-	if (action == XE_RAS_PAGE_ACTION_OFFLINE)
+-		xe_log_err(xe, DEVICE_MEMORY, 0, "Requesting firmware to offline page 0x%llx\n",
+-			   page_address);
+-	else
+-		xe_log_err(xe, DEVICE_MEMORY, 0, "Requesting firmware to remove page 0x%llx from queue\n",
+-			   page_address);
+-
+ 	xe_sysctrl_create_command(&command, XE_SYSCTRL_GROUP_GFSP, XE_SYSCTRL_CMD_PAGE_OFFLINE,
+ 				  &request, sizeof(request), &response, sizeof(response));
+ 
+@@ -307,12 +300,15 @@ static int send_page_offline_cmd(struct xe_device *xe, u64 page_address,
+ 	}
+ 
+ 	if (action == XE_RAS_PAGE_ACTION_OFFLINE) {
++		xe_info(xe, "[RAS]: Page address 0x%llx offlined\n", page_address);
+ 		ret = xa_err(xa_store(&state->offlined_pages,
+ 				      page_address >> XE_PTE_SHIFT,
+ 				      XE_RAS_PAGE_OFFLINED, GFP_KERNEL));
+ 		if (ret)
+-			xe_err(xe, "Failed to store offlined page 0x%llx: %d\n", page_address,
+-			       ret);
++			xe_err(xe, "[RAS]: Failed to store offlined page 0x%llx: %d\n",
++			       page_address, ret);
++	} else {
++		xe_info(xe, "[RAS]: Page address 0x%llx removed from queue\n", page_address);
+ 	}
+ 
+ 	return 0;
+@@ -326,15 +322,14 @@ static int handle_page_offline(struct xe_device *xe, u64 page_address, bool noti
+ 	int ret;
+ 
+ 	if (!IS_ALIGNED(page_address, XE_PAGE_SIZE)) {
+-		xe_log_err(xe, SYSCTRL, -EINVAL, "Unaligned physical page address: 0x%llx\n",
+-			   page_address);
++		xe_err(xe, "[RAS]: Unaligned page address: 0x%llx\n", page_address);
+ 		return -EINVAL;
+ 	}
+ 
+ 	/* User policy set to disable page offlining */
+ 	if (xe_ras_get_disable_vram_page_offline(xe)) {
+ 		action = XE_RAS_PAGE_ACTION_REMOVE;
+-		xe_log_err(xe, DEVICE_MEMORY, -EOPNOTSUPP, "User policy set to disable page offlining\n");
++		xe_dbg(xe, "[RAS]: User policy set to disable page offlining\n");
+ 		goto notify;
+ 	}
+ 
+@@ -354,34 +349,23 @@ static int handle_page_offline(struct xe_device *xe, u64 page_address, bool noti
+ 	switch (ret) {
+ 	case 0:
+ 		action = XE_RAS_PAGE_ACTION_REMOVE;
+-		xe_log_err(xe, DEVICE_MEMORY, ret,
+-			   "Poison detected at physical address 0x%llx, page soft-offlined\n",
+-			   page_address);
+ 		break;
+ 	case -EIO:
+-		xe_log_err(xe, DEVICE_MEMORY, ret,
+-			   "Poison detected at physical address 0x%llx, page belongs to critical BO and cannot be soft-offlined\n",
+-			   page_address);
++		xe_err(xe, "[RAS]: Page address 0x%llx belongs to critical BO\n", page_address);
+ 		return ret;
+ 	case -EEXIST:
++		xe_dbg(xe, "[RAS]: Repeated error on already soft-offlined page address 0x%llx\n",
++		       page_address);
+ 		if (xa_load(&state->offlined_pages, page_address >> XE_PTE_SHIFT))
+ 			action = XE_RAS_PAGE_ACTION_REMOVE;
+ 		else
+ 			action = XE_RAS_PAGE_ACTION_OFFLINE;
+-
+-		xe_log_err(xe, DEVICE_MEMORY, ret,
+-			   "Double-bit ECC error detected at physical address 0x%llx, page soft-offlined\n",
+-			   page_address);
+ 		break;
+ 	case -ENOMEM:
+-		xe_log_err(xe, DEVICE_MEMORY, ret,
+-			   "Poison detected at physical address 0x%llx, failed to soft-offline\n",
+-			   page_address);
+-		return ret;
+ 	default:
+-		xe_log_err(xe, DEVICE_MEMORY, ret, "Failed to handle address fault at physical address 0x%llx\n",
+-			   page_address);
+-		return 0;
++		xe_err(xe, "[RAS]: Failed to offline page address 0x%llx: %d\n", page_address, ret);
++		/* Only allocation failure is propagated, other errors are not actionable */
++		return ret == -ENOMEM ? ret : 0;
+ 	}
+ 
+  notify:
+-- 
+2.43.0
+

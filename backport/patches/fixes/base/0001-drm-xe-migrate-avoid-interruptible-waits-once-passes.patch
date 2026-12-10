@@ -1,0 +1,59 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Matthew Auld <matthew.auld@intel.com>
+Date: Fri, 27 Nov 2026 12:14:13 +0000
+Subject: [PATCH] drm/xe/migrate: avoid interruptible waits once passes are in
+ flight
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Once at least one pass has been submitted in xe_migrate_clear() or
+__xe_migrate_copy() (fence != NULL), aborting a later pass with
+-ERESTARTSYS when the bb pool is full still has to wait uninterruptibly
+in err_sync for all in-flight passes to complete, only to discard that
+work and restart the entire transfer from scratch.
+
+Only wait interruptibly on the first pass (!fence && intr).
+
+v2:
+  - Add Fixes/stable tags (Thomas)
+
+Link: https://gitlab.freedesktop.org/drm/xe/kernel/-/work_items/9644
+Fixes: dd08ebf6c352 ("drm/xe: Introduce a new DRM driver for Intel GPUs")
+Cc: stable@vger.kernel.org # v6.12+
+Cc: Thomas Hellström <thomas.hellstrom@linux.intel.com>
+Cc: Matthew Brost <matthew.brost@intel.com>
+Reviewed-by: Thomas Hellström <thomas.hellstrom@linux.intel.com>
+Link: https://patch.msgid.link/20261127-migrate-bb-optimise-v2-3-808d0d520ddb@intel.com
+Signed-off-by: Matthew Auld <matthew.auld@intel.com>
+(cherry-picked from commit 6d5893081831c8128a9d8b88d26522c566b94981 drm-xe-next)
+Signed-off-by: SYS SEOS AUTOBACKPORT <sys_seos_autobackport@intel.com>
+---
+ drivers/gpu/drm/xe/xe_migrate.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_migrate.c b/drivers/gpu/drm/xe/xe_migrate.c
+index 019ee1397ee6..ff54c674f915 100644
+--- a/drivers/gpu/drm/xe/xe_migrate.c
++++ b/drivers/gpu/drm/xe/xe_migrate.c
+@@ -1013,7 +1013,7 @@ static struct dma_fence *__xe_migrate_copy(struct xe_migrate *m,
+ 		batch_size += ((copy_only_ccs) ? 0 : emit_copy_cmd_len(xe)) +
+ 			((needs_ccs_emit ? EMIT_COPY_CCS_DW : 0));
+ 
+-		bb = __xe_bb_new(gt, batch_size, usm, intr);
++		bb = __xe_bb_new(gt, batch_size, usm, !fence && intr);
+ 		if (IS_ERR(bb)) {
+ 			err = PTR_ERR(bb);
+ 			goto err_sync;
+@@ -1683,7 +1683,7 @@ struct dma_fence *xe_migrate_clear(struct xe_migrate *m,
+ 		if (WARN_ON_ONCE(!clear_L0))
+ 			break;
+ 
+-		bb = __xe_bb_new(gt, batch_size, usm, intr);
++		bb = __xe_bb_new(gt, batch_size, usm, !fence && intr);
+ 		if (IS_ERR(bb)) {
+ 			err = PTR_ERR(bb);
+ 			goto err_sync;
+-- 
+2.43.0
+

@@ -13,37 +13,37 @@ Signed-off-by: Stuart Summers <stuart.summers@intel.com>
 (cherry-picked from https://patchwork.freedesktop.org/series/179173/#rev2)
 Signed-off-by: Akanksha Hotta <akanksha.hotta@intel.com>
 ---
- drivers/gpu/drm/xe/xe_ras.c             | 18 +++++++++---------
+ drivers/gpu/drm/xe/xe_ras.c             | 20 ++++++++++----------
  drivers/gpu/drm/xe/xe_sysctrl.c         | 10 +++++-----
  drivers/gpu/drm/xe/xe_sysctrl_debugfs.c |  6 +++---
  drivers/gpu/drm/xe/xe_sysctrl_event.c   |  2 +-
  drivers/gpu/drm/xe/xe_sysctrl_mailbox.c | 25 +++++++++++++++----------
  drivers/gpu/drm/xe/xe_sysctrl_mailbox.h |  3 ++-
- 6 files changed, 35 insertions(+), 29 deletions(-)
+ 6 files changed, 36 insertions(+), 30 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/xe_ras.c b/drivers/gpu/drm/xe/xe_ras.c
-index 0fb891d00b36..ac7898bfa456 100644
+index b611acdf5078..631229a68f8b 100644
 --- a/drivers/gpu/drm/xe/xe_ras.c
 +++ b/drivers/gpu/drm/xe/xe_ras.c
-@@ -282,7 +282,7 @@ static int send_page_offline_cmd(struct xe_device *xe, u64 page_address,
+@@ -278,7 +278,7 @@ static int send_page_offline_cmd(struct xe_device *xe, u64 page_address,
  	xe_sysctrl_create_command(&command, XE_SYSCTRL_GROUP_GFSP, XE_SYSCTRL_CMD_PAGE_OFFLINE,
  				  &request, sizeof(request), &response, sizeof(response));
  
 -	ret = xe_sysctrl_send_command(&xe->sc, &command, &rlen);
 +	ret = xe_sysctrl_send_command(&xe->sc, &command, &rlen, true);
  	if (ret) {
- 		xe_log_err(xe, SYSCTRL, ret, "failed to send page offline command\n");
+ 		xe_err(xe, "sysctrl: failed to send page offline command %d\n", ret);
  		return ret;
-@@ -435,7 +435,7 @@ static void process_offline_pages(struct xe_device *xe, u32 cmd, void *req, size
+@@ -421,7 +421,7 @@ static void process_offline_pages(struct xe_device *xe, u32 cmd, void *req, size
  		if (list_req)
  			list_req->index = count;
  
 -		ret = xe_sysctrl_send_command(&xe->sc, &command, &rlen);
 +		ret = xe_sysctrl_send_command(&xe->sc, &command, &rlen, true);
  		if (ret) {
- 			xe_log_err(xe, SYSCTRL, ret, "failed to get page offline data, cmd=%#x\n",
- 				   cmd);
-@@ -792,7 +792,7 @@ int xe_ras_get_counter_response(struct xe_device *xe, const struct xe_ras_error_
+ 			xe_err(xe, "sysctrl: failed to get page offline data %d, cmd=%#x\n", ret,
+ 			       cmd);
+@@ -814,7 +814,7 @@ int xe_ras_get_counter_response(struct xe_device *xe, const struct xe_ras_error_
  	xe_sysctrl_create_command(&command, XE_SYSCTRL_GROUP_GFSP, XE_SYSCTRL_CMD_GET_COUNTER,
  				  &request, sizeof(request), response, sizeof(*response));
  
@@ -52,7 +52,7 @@ index 0fb891d00b36..ac7898bfa456 100644
  	if (ret) {
  		xe_err(xe, "sysctrl: failed to get counter %d\n", ret);
  		return ret;
-@@ -860,7 +860,7 @@ enum xe_ras_recovery_action xe_ras_process_errors(struct xe_device *xe)
+@@ -882,7 +882,7 @@ enum xe_ras_recovery_action xe_ras_process_errors(struct xe_device *xe)
  	do {
  		memset(&response, 0, sizeof(response));
  
@@ -61,7 +61,7 @@ index 0fb891d00b36..ac7898bfa456 100644
  		if (ret) {
  			xe_err(xe, "sysctrl: failed to get soc error %d\n", ret);
  			goto err;
-@@ -983,7 +983,7 @@ int xe_ras_clear_counter(struct xe_device *xe, u8 severity, u8 component)
+@@ -1013,7 +1013,7 @@ int xe_ras_clear_counter(struct xe_device *xe, u8 severity, u8 component)
  				  &request, sizeof(request), &response, sizeof(response));
  
  	guard(xe_pm_runtime)(xe);
@@ -70,7 +70,7 @@ index 0fb891d00b36..ac7898bfa456 100644
  	if (ret) {
  		xe_err(xe, "sysctrl: failed to clear counter %d\n", ret);
  		return ret;
-@@ -1042,7 +1042,7 @@ int xe_ras_get_threshold(struct xe_device *xe, u8 severity, u8 component, u32 *t
+@@ -1072,7 +1072,7 @@ int xe_ras_get_threshold(struct xe_device *xe, u8 severity, u8 component, u32 *t
  				  &request, sizeof(request), &response, sizeof(response));
  
  	guard(xe_pm_runtime)(xe);
@@ -79,7 +79,7 @@ index 0fb891d00b36..ac7898bfa456 100644
  	if (ret) {
  		xe_err(xe, "sysctrl: failed to get threshold %d\n", ret);
  		return ret;
-@@ -1095,7 +1095,7 @@ int xe_ras_set_threshold(struct xe_device *xe, u8 severity, u8 component, u32 th
+@@ -1125,7 +1125,7 @@ int xe_ras_set_threshold(struct xe_device *xe, u8 severity, u8 component, u32 th
  				  &request, sizeof(request), &response, sizeof(response));
  
  	guard(xe_pm_runtime)(xe);
@@ -88,7 +88,16 @@ index 0fb891d00b36..ac7898bfa456 100644
  	if (ret) {
  		xe_err(xe, "sysctrl: failed to set threshold %d\n", ret);
  		return ret;
-@@ -1137,7 +1137,7 @@ static ssize_t gpu_health_show(struct device *dev, struct device_attribute *attr
+@@ -1166,7 +1166,7 @@ static int get_info_queue(struct xe_device *xe,
+ 	xe_sysctrl_create_command(&command, XE_SYSCTRL_GROUP_GFSP, XE_SYSCTRL_CMD_GET_INFO_QUEUE,
+ 				  request, sizeof(*request), response, sizeof(*response));
+ 
+-	ret = xe_sysctrl_send_command(&xe->sc, &command, &rlen);
++	ret = xe_sysctrl_send_command(&xe->sc, &command, &rlen, true);
+ 	if (ret) {
+ 		xe_err(xe, "sysctrl: failed to get info queue %d\n", ret);
+ 		return ret;
+@@ -1350,7 +1350,7 @@ static ssize_t gpu_health_show(struct device *dev, struct device_attribute *attr
  	xe_sysctrl_create_command(&command, XE_SYSCTRL_GROUP_GFSP, XE_SYSCTRL_CMD_GET_HEALTH,
  				  &request, sizeof(request), &response, sizeof(response));
  	guard(xe_pm_runtime)(xe);
@@ -97,16 +106,7 @@ index 0fb891d00b36..ac7898bfa456 100644
  	if (ret) {
  		xe_err(xe, "sysctrl: failed to get health %d\n", ret);
  		return ret;
-@@ -1165,7 +1165,7 @@ static int get_info_queue(struct xe_device *xe,
- 	xe_sysctrl_create_command(&command, XE_SYSCTRL_GROUP_GFSP, XE_SYSCTRL_CMD_GET_INFO_QUEUE,
- 				  request, sizeof(*request), response, sizeof(*response));
-
--	ret = xe_sysctrl_send_command(&xe->sc, &command, &rlen);
-+	ret = xe_sysctrl_send_command(&xe->sc, &command, &rlen, true);
- 	if (ret) {
- 		xe_err(xe, "sysctrl: failed to get info queue %d\n", ret);
- 		return ret;
-@@ -1182,7 +1182,7 @@ static ssize_t gpu_health_store(struct device *dev, struct device_attribute *att
+@@ -1395,7 +1395,7 @@ static ssize_t gpu_health_store(struct device *dev, struct device_attribute *att
  	xe_sysctrl_create_command(&command, XE_SYSCTRL_GROUP_GFSP, XE_SYSCTRL_CMD_SET_HEALTH,
  				  &request, sizeof(request), &response, sizeof(response));
  	guard(xe_pm_runtime)(xe);
@@ -116,7 +116,7 @@ index 0fb891d00b36..ac7898bfa456 100644
  		xe_err(xe, "sysctrl: failed to set health %d\n", ret);
  		return ret;
 diff --git a/drivers/gpu/drm/xe/xe_sysctrl.c b/drivers/gpu/drm/xe/xe_sysctrl.c
-index a7f8c8edd012..66b4e519d29c 100644
+index 7497b2ffb30c..e1aeef8a0e87 100644
 --- a/drivers/gpu/drm/xe/xe_sysctrl.c
 +++ b/drivers/gpu/drm/xe/xe_sysctrl.c
 @@ -166,7 +166,7 @@ xe_sysctrl_check_app_status(struct xe_device *xe, enum xe_sysctrl_app_id app_id)
@@ -202,7 +202,7 @@ index 3239c110a66a..9ef34e0c48f9 100644
  			xe_log_err(xe, SYSCTRL, ret, "Failed to get pending event\n");
  			return;
 diff --git a/drivers/gpu/drm/xe/xe_sysctrl_mailbox.c b/drivers/gpu/drm/xe/xe_sysctrl_mailbox.c
-index 2af73c62d32d..0da7831c7157 100644
+index 916746c46fe2..2cd913c80920 100644
 --- a/drivers/gpu/drm/xe/xe_sysctrl_mailbox.c
 +++ b/drivers/gpu/drm/xe/xe_sysctrl_mailbox.c
 @@ -216,7 +216,8 @@ static int sysctrl_process_frame(struct xe_sysctrl *sc,

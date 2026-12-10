@@ -23,10 +23,10 @@ Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
  4 files changed, 127 insertions(+), 6 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/xe_device.c b/drivers/gpu/drm/xe/xe_device.c
+index fe5db15f1d35..b1cc0766a237 100644
 --- a/drivers/gpu/drm/xe/xe_device.c
 +++ b/drivers/gpu/drm/xe/xe_device.c
-@@ -1150,7 +1150,7 @@ int xe_device_probe(struct xe_device *xe)
- 	xe_debugfs_register(xe);
+@@ -1153,7 +1153,7 @@ int xe_device_probe(struct xe_device *xe)
  
  	err = xe_hwmon_register(xe);
  	if (err)
@@ -34,21 +34,26 @@ diff --git a/drivers/gpu/drm/xe/xe_device.c b/drivers/gpu/drm/xe/xe_device.c
 +		goto err_unregister_vsec;
  
  	err = xe_i2c_probe(xe);
-@@ -1174,5 +1176,7 @@ int xe_device_probe(struct xe_device *xe)
- 	return 0;
+ 	if (err)
+@@ -1176,6 +1176,8 @@ int xe_device_probe(struct xe_device *xe)
  
+ err_unregister_hwmon:
+ 	xe_hwmon_unregister(xe);
 +err_unregister_vsec:
 +	xe_vsec_remove(xe);
  err_unregister_display:
  	xe_display_unregister(xe);
  	drm_dev_unregister(&xe->drm);
-@@ -1184,3 +1188,4 @@ int xe_device_probe(struct xe_device *xe)
+@@ -1186,6 +1188,7 @@ int xe_device_probe(struct xe_device *xe)
  void xe_device_remove(struct xe_device *xe)
  {
+ 	xe_hwmon_unregister(xe);
 +	xe_vsec_remove(xe);
  	xe_display_unregister(xe);
+ 
+ 	drm_dev_unplug(&xe->drm);
 diff --git a/drivers/gpu/drm/xe/xe_device_types.h b/drivers/gpu/drm/xe/xe_device_types.h
-index 28b1669a14d8..d1bdd3a872a8 100644
+index 4c32dc68d0ba..7459d6b0237e 100644
 --- a/drivers/gpu/drm/xe/xe_device_types.h
 +++ b/drivers/gpu/drm/xe/xe_device_types.h
 @@ -7,6 +7,7 @@
@@ -59,7 +64,7 @@ index 28b1669a14d8..d1bdd3a872a8 100644
  
  #include <drm/drm_device.h>
  #include <drm/drm_file.h>
-@@ -487,6 +488,10 @@ struct xe_device {
+@@ -470,6 +471,10 @@ struct xe_device {
  		struct mutex lock;
  		/** @pmt.base_offset: device specific base offset */
  		u64 base_offset;

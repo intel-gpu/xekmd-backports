@@ -1,0 +1,208 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Stuart Summers <stuart.summers@intel.com>
+Date: Mon, 30 Nov 2026 23:24:41 +0000
+Subject: [PATCH] drm/xe/configfs: Copy wa_bb out under the configfs lock
+
+The ctx_restore_{mid,post}_bb getters handed the caller a pointer into
+storage owned by the configfs group and then dropped both the lock and
+the group reference. A concurrent store can krealloc() that buffer and
+an rmdir can free it outright, leaving the caller in xe_lrc.c to
+memcpy() from freed memory. Copy the batch into a caller supplied
+buffer while the lock is still held instead, which also folds the
+length check the callers were doing into the getters.
+
+Fixes: 6c6988c5e03d ("drm/xe/lrc: Allow to add user commands on context switch")
+Fixes: 39ac06f70062 ("drm/xe/configfs: Add post context restore bb")
+
+Signed-off-by: Stuart Summers <stuart.summers@intel.com>
+Reviewed-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+Link: https://patch.msgid.link/20261130232438.584409-13-stuart.summers@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+Assisted-by: GNAI:gpt-6.1-sol
+(backported from commit 5ae3055dd2ded370e51d3bfb46280e86c4ceca79 drm-xe-next)
+Signed-off-by: SYS SEOS AUTOBACKPORT <sys_seos_autobackport@intel.com>
+---
+ drivers/gpu/drm/xe/xe_configfs.c | 42 +++++++++++++++++++++-----------
+ drivers/gpu/drm/xe/xe_configfs.h | 12 ++++-----
+ drivers/gpu/drm/xe/xe_lrc.c      | 38 +++++++++--------------------
+ 3 files changed, 45 insertions(+), 47 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_configfs.c b/drivers/gpu/drm/xe/xe_configfs.c
+index 9beb36b11f84..e7cd2009c900 100644
+--- a/drivers/gpu/drm/xe/xe_configfs.c
++++ b/drivers/gpu/drm/xe/xe_configfs.c
+@@ -1432,20 +1432,26 @@ bool xe_configfs_get_disable_vram_page_offline(struct pci_dev *pdev)
+  *
+  * Return: Number of dwords used in the mid_ctx_restore setting in configfs
+  */
+-u32 xe_configfs_get_ctx_restore_mid_bb(struct pci_dev *pdev,
+-				       enum xe_engine_class class,
+-				       const u32 **cs)
++ssize_t xe_configfs_get_ctx_restore_mid_bb(struct pci_dev *pdev,
++					 enum xe_engine_class class,
++					 u32 *cs, size_t max_len)
+ {
+ 	struct xe_config_group_device *dev = find_xe_config_group_device(pdev);
+-	u32 len;
++	ssize_t len;
+ 
+ 	if (!dev)
+ 		return 0;
+ 
+-	if (cs)
+-		*cs = dev->config.ctx_restore_mid_bb[class].cs;
+-
+-	len = dev->config.ctx_restore_mid_bb[class].len;
++	scoped_guard(mutex, &dev->lock) {
++		len = dev->config.ctx_restore_mid_bb[class].len;
++		if (cs && len) {
++			if (len > max_len)
++				len = -ENOSPC;
++			else
++				memcpy(cs, dev->config.ctx_restore_mid_bb[class].cs,
++				       len * sizeof(u32));
++		}
++	}
+ 	config_group_put(&dev->group);
+ 
+ 	return len;
+@@ -1459,18 +1465,26 @@ u32 xe_configfs_get_ctx_restore_mid_bb(struct pci_dev *pdev,
+  *
+  * Return: Number of dwords used in the post_ctx_restore setting in configfs
+  */
+-u32 xe_configfs_get_ctx_restore_post_bb(struct pci_dev *pdev,
+-					enum xe_engine_class class,
+-					const u32 **cs)
++ssize_t xe_configfs_get_ctx_restore_post_bb(struct pci_dev *pdev,
++					  enum xe_engine_class class,
++					  u32 *cs, size_t max_len)
+ {
+ 	struct xe_config_group_device *dev = find_xe_config_group_device(pdev);
+-	u32 len;
++	ssize_t len;
+ 
+ 	if (!dev)
+ 		return 0;
+ 
+-	*cs = dev->config.ctx_restore_post_bb[class].cs;
+-	len = dev->config.ctx_restore_post_bb[class].len;
++	scoped_guard(mutex, &dev->lock) {
++		len = dev->config.ctx_restore_post_bb[class].len;
++		if (cs && len) {
++			if (len > max_len)
++				len = -ENOSPC;
++			else
++				memcpy(cs, dev->config.ctx_restore_post_bb[class].cs,
++				       len * sizeof(u32));
++		}
++	}
+ 	config_group_put(&dev->group);
+ 
+ 	return len;
+diff --git a/drivers/gpu/drm/xe/xe_configfs.h b/drivers/gpu/drm/xe/xe_configfs.h
+index 2e1d56203195..4c826babfb1a 100644
+--- a/drivers/gpu/drm/xe/xe_configfs.h
++++ b/drivers/gpu/drm/xe/xe_configfs.h
+@@ -25,12 +25,12 @@ u64 xe_configfs_get_engines_allowed(struct pci_dev *pdev);
+ bool xe_configfs_get_psmi_enabled(struct pci_dev *pdev);
+ bool xe_configfs_get_enable_multi_queue(struct pci_dev *pdev);
+ bool xe_configfs_get_disable_vram_page_offline(struct pci_dev *pdev);
+-u32 xe_configfs_get_ctx_restore_mid_bb(struct pci_dev *pdev,
+-				       enum xe_engine_class class,
+-				       const u32 **cs);
+-u32 xe_configfs_get_ctx_restore_post_bb(struct pci_dev *pdev,
+-					enum xe_engine_class class,
+-					const u32 **cs);
++ssize_t xe_configfs_get_ctx_restore_mid_bb(struct pci_dev *pdev,
++					   enum xe_engine_class class,
++					   u32 *cs, size_t max_len);
++ssize_t xe_configfs_get_ctx_restore_post_bb(struct pci_dev *pdev,
++					    enum xe_engine_class class,
++					    u32 *cs, size_t max_len);
+ #ifdef CONFIG_PCI_IOV
+ unsigned int xe_configfs_get_max_vfs(struct pci_dev *pdev);
+ bool xe_configfs_admin_only_pf(struct pci_dev *pdev);
+diff --git a/drivers/gpu/drm/xe/xe_lrc.c b/drivers/gpu/drm/xe/xe_lrc.c
+index bb01b92ed7e1..93d2ae7b43b8 100644
+--- a/drivers/gpu/drm/xe/xe_lrc.c
++++ b/drivers/gpu/drm/xe/xe_lrc.c
+@@ -94,7 +94,7 @@ gt_engine_needs_indirect_ctx(struct xe_gt *gt, enum xe_engine_class class)
+ 		return true;
+ 
+ 	if (xe_configfs_get_ctx_restore_mid_bb(to_pci_dev(xe->drm.dev),
+-					       class, NULL))
++					       class, NULL, 0) > 0)
+ 		return true;
+ 
+ 	if (gt->ring_ops[class]->emit_aux_table_inv)
+@@ -1178,17 +1178,12 @@ static ssize_t setup_configfs_post_ctx_restore_bb(struct xe_lrc *lrc,
+ 						  bool indirect)
+ {
+ 	struct xe_device *xe = gt_to_xe(lrc->gt);
+-	const u32 *user_batch;
+-	u32 *cmd = batch;
+-	u32 count;
++	ssize_t count;
+ 
+ 	count = xe_configfs_get_ctx_restore_post_bb(to_pci_dev(xe->drm.dev),
+-						    hwe->class, &user_batch);
+-	if (!count)
+-		return 0;
+-
+-	if (count > max_len)
+-		return -ENOSPC;
++						    hwe->class, batch, max_len);
++	if (count <= 0)
++		return count;
+ 
+ 	/*
+ 	 * This should be used only for tests and validation. Taint the kernel
+@@ -1196,10 +1191,7 @@ static ssize_t setup_configfs_post_ctx_restore_bb(struct xe_lrc *lrc,
+ 	 */
+ 	add_taint(TAINT_TEST, LOCKDEP_STILL_OK);
+ 
+-	memcpy(cmd, user_batch, count * sizeof(u32));
+-	cmd += count;
+-
+-	return cmd - batch;
++	return count;
+ }
+ 
+ static ssize_t setup_configfs_mid_ctx_restore_bb(struct xe_lrc *lrc,
+@@ -1208,17 +1200,12 @@ static ssize_t setup_configfs_mid_ctx_restore_bb(struct xe_lrc *lrc,
+ 						 bool indirect)
+ {
+ 	struct xe_device *xe = gt_to_xe(lrc->gt);
+-	const u32 *user_batch;
+-	u32 *cmd = batch;
+-	u32 count;
++	ssize_t count;
+ 
+ 	count = xe_configfs_get_ctx_restore_mid_bb(to_pci_dev(xe->drm.dev),
+-						   hwe->class, &user_batch);
+-	if (!count)
+-		return 0;
+-
+-	if (count > max_len)
+-		return -ENOSPC;
++						   hwe->class, batch, max_len);
++	if (count <= 0)
++		return count;
+ 
+ 	/*
+ 	 * This should be used only for tests and validation. Taint the kernel
+@@ -1226,10 +1213,7 @@ static ssize_t setup_configfs_mid_ctx_restore_bb(struct xe_lrc *lrc,
+ 	 */
+ 	add_taint(TAINT_TEST, LOCKDEP_STILL_OK);
+ 
+-	memcpy(cmd, user_batch, count * sizeof(u32));
+-	cmd += count;
+-
+-	return cmd - batch;
++	return count;
+ }
+ 
+ static ssize_t setup_invalidate_state_cache_wa(struct xe_lrc *lrc,
+-- 
+2.43.0
+

@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Raag Jadav <raag.jadav@intel.com>
+Date: Thu, 26 Nov 2026 15:34:46 +0530
+Subject: [PATCH] drm/xe: Unplug the drm device on probe failure
+
+Currently, xe_device_probe() failure unregisters the drm device
+but doesn't unplug it. This is problematic for code paths that rely
+on drm_dev_enter/exit() until the respective cleanup actions are
+triggered on probe failure.
+
+Explicitly unplug the drm device on probe failure and fix this.
+
+Fixes: 60bfb8baf8f0 ("drm/xe: Unregister drm device on probe error")
+Signed-off-by: Raag Jadav <raag.jadav@intel.com>
+Reviewed-by: Mallesh Koujalagi <mallesh.koujalagi@intel.com>
+Link: https://patch.msgid.link/20261126100446.2167521-1-raag.jadav@intel.com
+Signed-off-by: Matt Roper <matthew.d.roper@intel.com>
+(cherry-picked from commit 6bb1ece53033f46dcdc83c83e1bd405b3572168f drm-xe-next)
+Signed-off-by: SYS SEOS AUTOBACKPORT <sys_seos_autobackport@intel.com>
+---
+ drivers/gpu/drm/xe/xe_device.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_device.c b/drivers/gpu/drm/xe/xe_device.c
+index b16f95a63bfa..d6c20fdfbb81 100644
+--- a/drivers/gpu/drm/xe/xe_device.c
++++ b/drivers/gpu/drm/xe/xe_device.c
+@@ -1262,7 +1262,7 @@ int xe_device_probe(struct xe_device *xe)
+ 	xe_vsec_remove(xe);
+ err_unregister_display:
+ 	xe_display_unregister(xe);
+-	drm_dev_unregister(&xe->drm);
++	drm_dev_unplug(&xe->drm);
+ 
+ 	return err;
+ }
+-- 
+2.43.0
+

@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tejas Upadhyay <tejas.upadhyay@intel.com>
+Date: Tue, 6 Oct 2026 18:11:30 +0530
+Subject: [PATCH] drm/xe: Keep VRAM fault injection within the usable range
+
+xe_ttm_vram_inject_fault() picked its starting address from
+vr->actual_physical_size, which includes the CCS/GSM/DSM infrastructure
+zone beyond vr->usable_size. The buddy allocator (vram_mgr->mm) only
+manages usable_size, so the first probed address can land in that
+infra zone; xe_ttm_vram_addr_to_region() then returns NULL for it and
+xe_ttm_vram_handle_addr_fault() requests an SBR instead of exercising
+page offlining.
+
+Start the probe at usable_size - PAGE_SIZE and stay within
+usable_size so the injected fault always lands on real, buddy-managed
+VRAM.
+
+Fixes: 6ef3eb10aea4 ("drm/xe: Add fault-inject based VRAM page offline injection")
+Reviewed-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Link: https://patch.msgid.link/20261006124125.1560295-10-tejas.upadhyay@intel.com
+Signed-off-by: Tejas Upadhyay <tejas.upadhyay@intel.com>
+(cherry-picked from commit ea5b438eff857e92cb0eace759f969cb7a436326 drm-xe-next)
+Signed-off-by: SYS SEOS AUTOBACKPORT <sys_seos_autobackport@intel.com>
+---
+ drivers/gpu/drm/xe/xe_ttm_vram_mgr.c | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_ttm_vram_mgr.c b/drivers/gpu/drm/xe/xe_ttm_vram_mgr.c
+index d66ea7399cc5..a9a6d5ff7d37 100644
+--- a/drivers/gpu/drm/xe/xe_ttm_vram_mgr.c
++++ b/drivers/gpu/drm/xe/xe_ttm_vram_mgr.c
+@@ -989,11 +989,12 @@ int xe_ttm_vram_inject_fault(struct xe_device *xe)
+ 	struct gpu_buddy *mm = &vram_mgr->mm;
+ 	u64 addr;
+ 
+-	if (vr->actual_physical_size < PAGE_SIZE)
++	/* Stay within the buddy-managed range; CCS/GSM/DSM sit beyond usable_size */
++	if (vr->usable_size < PAGE_SIZE)
+ 		return -ENOSPC;
+ 
+-	addr = vr->actual_physical_size - PAGE_SIZE;
+-	while (addr < vr->actual_physical_size) {
++	addr = ALIGN_DOWN(vr->usable_size - PAGE_SIZE, PAGE_SIZE);
++	while (addr < vr->usable_size) {
+ 		struct gpu_buddy_block *block;
+ 		bool found = false;
+ 
+-- 
+2.43.0
+

@@ -29,7 +29,7 @@ Signed-off-by: Pravalika Gurram <pravalika.gurram@intel.com>
  3 files changed, 47 insertions(+), 14 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/xe_bo.c b/drivers/gpu/drm/xe/xe_bo.c
-index 4d5e6bd55..8be405a12 100644
+index 34b28aa85d7b..b81b9c3c6227 100644
 --- a/drivers/gpu/drm/xe/xe_bo.c
 +++ b/drivers/gpu/drm/xe/xe_bo.c
 @@ -1274,6 +1274,19 @@ static int xe_bo_move(struct ttm_buffer_object *ttm_bo, bool evict,
@@ -52,7 +52,7 @@ index 4d5e6bd55..8be405a12 100644
  	/*
  	 * Attach CCS BBs before submitting the copy job below so a VF
  	 * migration racing the copy sees valid, up to date attach state.
-@@ -1575,17 +1588,18 @@ int xe_bo_notifier_unprepare_pinned(struct xe_bo *bo)
+@@ -1576,17 +1589,18 @@ int xe_bo_notifier_unprepare_pinned(struct xe_bo *bo)
  static int xe_bo_evict_pinned_copy(struct xe_bo *bo, struct xe_bo *backup)
  {
  	struct xe_device *xe = xe_bo_device(bo);
@@ -78,7 +78,7 @@ index 4d5e6bd55..8be405a12 100644
  
  		xe_assert(xe, bo->ttm.base.resv == backup->ttm.base.resv);
  		ret = dma_resv_reserve_fences(bo->ttm.base.resv, 1);
-@@ -1714,6 +1728,7 @@ int xe_bo_restore_pinned(struct xe_bo *bo)
+@@ -1715,6 +1729,7 @@ int xe_bo_restore_pinned(struct xe_bo *bo)
  	};
  	struct xe_device *xe = ttm_to_xe_device(bo->ttm.bdev);
  	struct xe_bo *backup = bo->backup_obj;
@@ -86,7 +86,7 @@ index 4d5e6bd55..8be405a12 100644
  	bool unmap = false;
  	int ret;
  
-@@ -1728,14 +1743,14 @@ int xe_bo_restore_pinned(struct xe_bo *bo)
+@@ -1729,14 +1744,14 @@ int xe_bo_restore_pinned(struct xe_bo *bo)
  			goto out_unlock_bo;
  	}
  
@@ -109,10 +109,10 @@ index 4d5e6bd55..8be405a12 100644
  		ret = dma_resv_reserve_fences(bo->ttm.base.resv, 1);
  		if (ret)
 diff --git a/drivers/gpu/drm/xe/xe_migrate.c b/drivers/gpu/drm/xe/xe_migrate.c
-index 5b1a1dacc..06f20664f 100644
+index c3dd5e5861b7..ff54c674f915 100644
 --- a/drivers/gpu/drm/xe/xe_migrate.c
 +++ b/drivers/gpu/drm/xe/xe_migrate.c
-@@ -2125,6 +2125,22 @@ void xe_migrate_wait(struct xe_migrate *m)
+@@ -2130,6 +2130,22 @@ void xe_migrate_wait(struct xe_migrate *m)
  	}
  }
  
@@ -134,12 +134,12 @@ index 5b1a1dacc..06f20664f 100644
 +
  static u32 pte_update_cmd_size(u64 size)
  {
- 	u32 num_dword;
+ 	u32 max_pte_per_sdi = ALIGN_DOWN(MAX_PTE_PER_SDI,
 diff --git a/drivers/gpu/drm/xe/xe_migrate.h b/drivers/gpu/drm/xe/xe_migrate.h
-index a9acc62f7..7623d6e87 100644
+index 20e6a306f085..1e53bad407b1 100644
 --- a/drivers/gpu/drm/xe/xe_migrate.h
 +++ b/drivers/gpu/drm/xe/xe_migrate.h
-@@ -171,6 +171,8 @@ xe_migrate_update_pgtables(struct xe_migrate *m,
+@@ -173,6 +173,8 @@ xe_migrate_update_pgtables(struct xe_migrate *m,
  
  void xe_migrate_wait(struct xe_migrate *m);
  

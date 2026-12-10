@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Nitin Gote <nitin.r.gote@intel.com>
+Date: Thu, 3 Dec 2026 12:57:18 +0530
+Subject: [PATCH] drm/xe: Register display as the last step of probe
+
+xe_display_register() adds the audio component, after which
+snd_hda_intel may bind to it from another thread while
+xe_device_probe() is still running. component_bind() opens a devres
+group on the xe PCI device around the bind, so any devm resource xe
+registers in that window becomes part of the group. It is then
+released when snd_hda_intel is unloaded, while xe is still bound.
+
+This can free the SR-IOV PF sysfs kobject, and the next unbind in
+igt@core_hotunplug@unbind-rebind hits a use-after-free:
+
+  Oops: general protection fault, probably for non-canonical address
+        0x6b6b6b6b6b6b6b9b
+  RIP: 0010:kernfs_root+0x3e/0x1b0
+   sysfs_remove_link+0x19/0x50
+   action_rm_device_link+0x15/0x20 [xe]
+   devm_action_release+0x16/0x30
+   devres_release_all+0x96/0xd0
+
+Register display last, after all devm resources are set up, as i915
+already does, and unregister it first on remove.
+
+v2:
+ - Add comment explaining why xe_display_register() must stay last (Tejas)
+
+v3: Rebase
+
+Fixes: 44e694958b95 ("drm/xe/display: Implement display support")
+Closes: https://gitlab.freedesktop.org/drm/xe/kernel/-/issues/9463
+Cc: Jani Nikula <jani.nikula@intel.com>
+Cc: Rodrigo Vivi <rodrigo.vivi@intel.com>
+Cc: Matthew Brost <matthew.brost@intel.com>
+Cc: Thomas Hellstrom <thomas.hellstrom@linux.intel.com>
+Reviewed-by: Tejas Upadhyay <tejas.upadhyay@intel.com>
+Signed-off-by: Nitin Gote <nitin.r.gote@intel.com>
+Link: https://patch.msgid.link/20261203072717.4064277-2-nitin.r.gote@intel.com
+Signed-off-by: Tejas Upadhyay <tejas.upadhyay@intel.com>
+Assisted-by: GNAI:gpt-6.1-sol
+(cherry-picked from commit ce5a25e4e36ecb488ff95b5d8d9514050484c48e drm-xe-next)
+Signed-off-by: SYS SEOS AUTOBACKPORT <sys_seos_autobackport@intel.com>
+---
+ drivers/gpu/drm/xe/xe_device.c | 16 ++++++++--------
+ 1 file changed, 8 insertions(+), 8 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_device.c b/drivers/gpu/drm/xe/xe_device.c
+index d6c20fdfbb81..025e47d8e594 100644
+--- a/drivers/gpu/drm/xe/xe_device.c
++++ b/drivers/gpu/drm/xe/xe_device.c
+@@ -1215,19 +1215,17 @@ int xe_device_probe(struct xe_device *xe)
+ 	if (err)
+ 		return err;
+ 
+-	xe_display_register(xe);
+-
+ 	err = xe_oa_register(xe);
+ 	if (err)
+-		goto err_unregister_display;
++		goto err_unregister_drm;
+ 
+ 	err = xe_pmu_register(&xe->pmu);
+ 	if (err)
+-		goto err_unregister_display;
++		goto err_unregister_drm;
+ 
+ 	err = xe_device_sysfs_init(xe);
+ 	if (err)
+-		goto err_unregister_display;
++		goto err_unregister_drm;
+ 
+ 	xe_vsec_init(xe);
+ 
+@@ -1254,14 +1252,16 @@ int xe_device_probe(struct xe_device *xe)
+ 	if (err)
+ 		goto err_unregister_hwmon;
+ 
++	/* Keep last: audio component bind would capture concurrent devm resources */
++	xe_display_register(xe);
++
+ 	return 0;
+ 
+ err_unregister_hwmon:
+ 	xe_hwmon_unregister(xe);
+ err_unregister_vsec:
+ 	xe_vsec_remove(xe);
+-err_unregister_display:
+-	xe_display_unregister(xe);
++err_unregister_drm:
+ 	drm_dev_unplug(&xe->drm);
+ 
+ 	return err;
+@@ -1269,9 +1269,9 @@ int xe_device_probe(struct xe_device *xe)
+ 
+ void xe_device_remove(struct xe_device *xe)
+ {
++	xe_display_unregister(xe);
+ 	xe_hwmon_unregister(xe);
+ 	xe_vsec_remove(xe);
+-	xe_display_unregister(xe);
+ 
+ 	drm_dev_unplug(&xe->drm);
+ 
+-- 
+2.43.0
+

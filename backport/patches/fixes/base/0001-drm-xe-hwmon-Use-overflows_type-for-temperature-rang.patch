@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mallesh Koujalagi <mallesh.koujalagi@intel.com>
+Date: Fri, 23 Oct 2026 20:06:33 +0530
+Subject: [PATCH] drm/xe/hwmon: Use overflows_type() for temperature range
+ check
+
+The temperature value is calculated as an s64 before being stored
+in a long. Check whether the value fits in the target type using
+overflows_type() instead of comparing against LONG_MAX directly.
+
+This keeps the overflow check correct on both 32-bit and 64-bit
+systems and avoids architecture-specific handling.
+
+Fixes: 24ec15d64617 ("drm/xe/hwmon: Decode CRI temperature registers as IEEE-754")
+Signed-off-by: Mallesh Koujalagi <mallesh.koujalagi@intel.com>
+Reviewed-by: Jani Nikula <jani.nikula@intel.com>
+Reviewed-by: Karthik Poosa <karthik.poosa@intel.com>
+Signed-off-by: Vinay Belgaumkar <vinay.belgaumkar@intel.com>
+Link: https://patch.msgid.link/20261023143632.461084-2-mallesh.koujalagi@intel.com
+(cherry-picked from commit 72fde60e3ed747d0312bae613d045d8a812dbaa4 drm-xe-next)
+Signed-off-by: SYS SEOS AUTOBACKPORT <sys_seos_autobackport@intel.com>
+---
+ drivers/gpu/drm/xe/xe_hwmon.c | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_hwmon.c b/drivers/gpu/drm/xe/xe_hwmon.c
+index 6dbddc4b22b4..bd82ecb02b94 100644
+--- a/drivers/gpu/drm/xe/xe_hwmon.c
++++ b/drivers/gpu/drm/xe/xe_hwmon.c
+@@ -6,6 +6,7 @@
+ #include <linux/hwmon-sysfs.h>
+ #include <linux/hwmon.h>
+ #include <linux/jiffies.h>
++#include <linux/overflow.h>
+ #include <linux/types.h>
+ #include <linux/units.h>
+ 
+@@ -1330,8 +1331,8 @@ static int xe_hwmon_temperature_decode(u32 reg_val, long *temperature)
+ 		value = 0;
+ 	}
+ 
+-	/* Ensure the magnitude fits in long, which is 32-bit on some arches. */
+-	if (value > LONG_MAX)
++	/* Ensure the decoded value fits in a long. */
++	if (overflows_type(value, *temperature))
+ 		return -ERANGE;
+ 
+ 	if (reg_val & IEEE754_SIGN)
+-- 
+2.43.0
+

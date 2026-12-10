@@ -1,0 +1,134 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tejas Upadhyay <tejas.upadhyay@intel.com>
+Date: Tue, 6 Oct 2026 18:11:29 +0530
+Subject: [PATCH] drm/xe: Drop RCU list handling for VRAM bad-page tracking,
+ use mgr->lock
+
+queued_pages and offlined_pages were mutated with list_add_rcu()/
+list_del_rcu()/kfree_rcu(), but the only lockless consumer was the
+vram_bad_pages debugfs show function. Every other reader and writer
+already runs under mgr->lock, so the RCU protection bought nothing
+but complexity and a rcu_head field on every tracked entry.
+
+Convert all list operations to plain list_add()/list_del()/kfree(),
+including the retry helper added by the ghost-ownership fix, and
+have vram_bad_pages_show() take mgr->lock instead of rcu_read_lock()
+so list traversal is always serialized against mutation.
+
+Fixes: 7737f819e9f1 ("drm/xe/vram: Add VRAM page offline fault handler")
+Reviewed-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Link: https://patch.msgid.link/20261006124125.1560295-9-tejas.upadhyay@intel.com
+Signed-off-by: Tejas Upadhyay <tejas.upadhyay@intel.com>
+(cherry-picked from commit ef5c65f507d248dd39e147a35844dcac9e94f0ac drm-xe-next)
+Signed-off-by: SYS SEOS AUTOBACKPORT <sys_seos_autobackport@intel.com>
+---
+ drivers/gpu/drm/xe/xe_ttm_vram_mgr.c       | 26 +++++++++++-----------
+ drivers/gpu/drm/xe/xe_ttm_vram_mgr_types.h |  2 --
+ 2 files changed, 13 insertions(+), 15 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_ttm_vram_mgr.c b/drivers/gpu/drm/xe/xe_ttm_vram_mgr.c
+index a1217171a44e..d66ea7399cc5 100644
+--- a/drivers/gpu/drm/xe/xe_ttm_vram_mgr.c
++++ b/drivers/gpu/drm/xe/xe_ttm_vram_mgr.c
+@@ -244,9 +244,9 @@ static void xe_ttm_vram_retry_queued_pages(struct xe_ttm_vram_mgr *mgr)
+ 			continue;
+ 		}
+ 		--mgr->n_queued_pages;
+-		list_del_rcu(&pos->queued_link);
++		list_del(&pos->queued_link);
+ 		++mgr->n_offlined_pages;
+-		list_add_rcu(&pos->offlined_link, &mgr->offlined_pages);
++		list_add(&pos->offlined_link, &mgr->offlined_pages);
+ 	}
+ }
+ 
+@@ -395,17 +395,17 @@ static void xe_ttm_vram_free_bad_pages(struct xe_ttm_vram_mgr *mgr)
+ 	struct xe_ttm_vram_offline_resource *pos, *n;
+ 
+ 	list_for_each_entry_safe(pos, n, &mgr->offlined_pages, offlined_link) {
+-		list_del_rcu(&pos->offlined_link);
++		list_del(&pos->offlined_link);
+ 		xe_ttm_vram_buddy_free(mgr, &pos->blocks, pos->used_visible_size);
+ 		--mgr->n_offlined_pages;
+-		kfree_rcu(pos, rcu);
++		kfree(pos);
+ 	}
+ 	list_for_each_entry_safe(pos, n, &mgr->queued_pages, queued_link) {
+-		list_del_rcu(&pos->queued_link);
++		list_del(&pos->queued_link);
+ 		/* queued entries have no buddy reservation yet */
+ 		xe_ttm_vram_buddy_free(mgr, &pos->blocks, 0);
+ 		--mgr->n_queued_pages;
+-		kfree_rcu(pos, rcu);
++		kfree(pos);
+ 	}
+ }
+ 
+@@ -824,7 +824,7 @@ static int xe_ttm_vram_reserve_page_at_addr(struct xe_device *xe, u64 addr,
+ 			}
+ 			/* Queue free(to-be-purged) pages */
+ 			++vram_mgr->n_queued_pages;
+-			list_add_rcu(&nentry->queued_link, &vram_mgr->queued_pages);
++			list_add(&nentry->queued_link, &vram_mgr->queued_pages);
+ 		} else {
+ 			/* Immediately offline unoccupied pages */
+ 			/* Queue free(to-be-reserved) pages */
+@@ -838,11 +838,11 @@ static int xe_ttm_vram_reserve_page_at_addr(struct xe_device *xe, u64 addr,
+ 					"Page at addr:0x%llx still busy (%d), deferring reservation\n",
+ 					addr, ret);
+ 				++vram_mgr->n_queued_pages;
+-				list_add_rcu(&nentry->queued_link, &vram_mgr->queued_pages);
++				list_add(&nentry->queued_link, &vram_mgr->queued_pages);
+ 				return 0;
+ 			}
+ 			++vram_mgr->n_offlined_pages;
+-			list_add_rcu(&nentry->offlined_link, &vram_mgr->offlined_pages);
++			list_add(&nentry->offlined_link, &vram_mgr->offlined_pages);
+ 			return ret;
+ 		}
+ 	}
+@@ -1042,16 +1042,16 @@ static int vram_bad_pages_show(struct seq_file *m, void *unused)
+ 			continue;
+ 		mgr = to_xe_ttm_vram_mgr(man);
+ 
+-		rcu_read_lock();
++		mutex_lock(&mgr->lock);
+ 
+-		list_for_each_entry_rcu(pos, &mgr->offlined_pages, offlined_link) {
++		list_for_each_entry(pos, &mgr->offlined_pages, offlined_link) {
+ 			u64 pfn;
+ 
+ 			pfn = (pos->addr + vr->dpa_base) >> PAGE_SHIFT;
+ 			seq_printf(m, "0x%016llx : 0x%016lx : R\n", pfn, PAGE_SIZE);
+ 		}
+ 
+-		list_for_each_entry_rcu(pos, &mgr->queued_pages, queued_link) {
++		list_for_each_entry(pos, &mgr->queued_pages, queued_link) {
+ 			u64 pfn;
+ 
+ 			pfn = (pos->addr + vr->dpa_base) >> PAGE_SHIFT;
+@@ -1059,7 +1059,7 @@ static int vram_bad_pages_show(struct seq_file *m, void *unused)
+ 				   pfn, PAGE_SIZE, pos->status ? 'F' : 'P');
+ 		}
+ 
+-		rcu_read_unlock();
++		mutex_unlock(&mgr->lock);
+ 	}
+ 
+ 	return 0;
+diff --git a/drivers/gpu/drm/xe/xe_ttm_vram_mgr_types.h b/drivers/gpu/drm/xe/xe_ttm_vram_mgr_types.h
+index dc97b0ad0e51..a6af7d91367b 100644
+--- a/drivers/gpu/drm/xe/xe_ttm_vram_mgr_types.h
++++ b/drivers/gpu/drm/xe/xe_ttm_vram_mgr_types.h
+@@ -79,8 +79,6 @@ struct xe_ttm_vram_offline_resource {
+ 	u64 addr;
+ 	/** @status: buddy reservation status */
+ 	enum xe_page_reserve_status status;
+-	/** @rcu: RCU head for deferred freeing */
+-	struct rcu_head rcu;
+ };
+ 
+ #endif
+-- 
+2.43.0
+

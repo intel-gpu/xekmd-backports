@@ -1,0 +1,99 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Alexander Usyskin <alexander.usyskin@intel.com>
+Date: Thu, 10 Dec 2026 16:51:21 +0300
+Subject: [PATCH] [TEMP] mei: mark driver as resetting early
+
+Mark mei driver as resetting early in reset worker to ensure that all
+IO waiters will exit early and do not block release thread.
+
+Reviewed-by: Menachem Adin <menachem.adin@intel.com>
+Signed-off-by: Alexander Usyskin <alexander.usyskin@intel.com>
+(cherry-picked from [mei: mark driver as resetting early])
+Signed-off-by: Akanksha Hotta <akanksha.hotta@intel.com>
+
+---
+ drivers/misc/mei/init.c | 34 ++++++++++++++++++++++------------
+ 1 file changed, 22 insertions(+), 12 deletions(-)
+
+diff --git a/drivers/misc/mei/init.c b/drivers/misc/mei/init.c
+index 6324e2c5f0c4..69c0c53228f9 100644
+--- a/drivers/misc/mei/init.c
++++ b/drivers/misc/mei/init.c
+@@ -90,16 +90,8 @@ void mei_cancel_work(struct mei_device *dev)
+ }
+ EXPORT_SYMBOL_GPL(mei_cancel_work);
+ 
+-/**
+- * mei_reset - resets host and fw.
+- *
+- * @dev: the device structure
+- *
+- * Return: 0 on success or < 0 if the reset hasn't succeeded
+- */
+-int mei_reset(struct mei_device *dev)
++static int __mei_reset(struct mei_device *dev, enum mei_dev_state state)
+ {
+-	enum mei_dev_state state = dev->dev_state;
+ 	bool interrupts_enabled;
+ 	int ret;
+ 
+@@ -130,7 +122,6 @@ int mei_reset(struct mei_device *dev)
+ 
+ 	/* enter reset flow */
+ 	interrupts_enabled = state != MEI_DEV_POWER_DOWN;
+-	mei_set_devstate(dev, MEI_DEV_RESETTING);
+ 
+ 	dev->reset_count++;
+ 	if (dev->reset_count > MEI_MAX_CONSEC_RESET) {
+@@ -190,6 +181,21 @@ int mei_reset(struct mei_device *dev)
+ 
+ 	return 0;
+ }
++
++/**
++ * mei_reset - resets host and fw.
++ *
++ * @dev: the device structure
++ *
++ * Return: 0 on success or < 0 if the reset hasn't succeeded
++ */
++int mei_reset(struct mei_device *dev)
++{
++	enum mei_dev_state state = dev->dev_state;
++
++	mei_set_devstate(dev, MEI_DEV_RESETTING);
++	return __mei_reset(dev, state);
++}
+ EXPORT_SYMBOL_GPL(mei_reset);
+ 
+ /**
+@@ -283,18 +289,22 @@ static void mei_reset_work(struct work_struct *work)
+ {
+ 	struct mei_device *dev =
+ 		container_of(work, struct mei_device,  reset_work);
++	enum mei_dev_state state;
+ 	int ret;
+ 
+ 	mei_clear_interrupts(dev);
+ 	mei_synchronize_irq(dev);
+ 
+-	scoped_guard(mutex, &dev->device_lock)
++	scoped_guard(mutex, &dev->device_lock) {
++		state = dev->dev_state;
++		mei_set_devstate(dev, MEI_DEV_RESETTING);
+ 		mei_cl_all_disconnect(dev);
++	}
+ 
+ 	mei_cl_bus_remove_devices_reset(dev);
+ 
+ 	scoped_guard(mutex, &dev->device_lock) {
+-		ret = mei_reset(dev);
++		ret = __mei_reset(dev, state);
+ 		if (dev->dev_state == MEI_DEV_DISABLED) {
+ 			dev_err(&dev->dev, "device disabled = %d\n", ret);
+ 			return;
+
+-- 
+2.53.0
+
+

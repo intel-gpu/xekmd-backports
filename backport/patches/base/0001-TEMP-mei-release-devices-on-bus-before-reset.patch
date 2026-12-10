@@ -1,0 +1,144 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Alexander Usyskin <alexander.usyskin@intel.com>
+Date: Thu, 10 Dec 2026 16:51:21 +0300
+Subject: [PATCH] [TEMP] mei: release devices on bus before reset
+
+Disconnect all clients and release devices on mei bus before non-power
+flow reset to indicate that communication is not possible till reset
+is completed.
+Power flow reset performs such release already.
+Exclude WLAN device from this early release to allow it to have DMA
+memory mapped while resetting.
+
+Reviewed-by: Menachem Adin <menachem.adin@intel.com>
+Signed-off-by: Alexander Usyskin <alexander.usyskin@intel.com>
+(cherry-picked from [mei: release devices on bus before reset])
+Signed-off-by: Akanksha Hotta <akanksha.hotta@intel.com>
+
+---
+ drivers/misc/mei/bus-fixup.c | 14 ++++++++++++++
+ drivers/misc/mei/bus.c       | 16 ++++++++++++++++
+ drivers/misc/mei/init.c      |  5 +++++
+ drivers/misc/mei/mei_dev.h   |  1 +
+ include/linux/mei_cl_bus.h   |  2 ++
+ 5 files changed, 38 insertions(+)
+
+diff --git a/drivers/misc/mei/bus-fixup.c b/drivers/misc/mei/bus-fixup.c
+index bea7a47d216e..300766f299d7 100644
+--- a/drivers/misc/mei/bus-fixup.c
++++ b/drivers/misc/mei/bus-fixup.c
+@@ -43,6 +43,9 @@ static const uuid_le mei_nfc_info_guid = MEI_UUID_NFC_INFO;
+ #define MEI_UUID_PAVP UUID_LE(0xfbf6fcf1, 0x96cf, 0x4e2e, 0xA6, \
+ 			      0xa6, 0x1b, 0xab, 0x8c, 0xbe, 0x36, 0xb1)
+ 
++#define MEI_UUID_WLAN UUID_LE(0x13280904, 0x7792, 0x4fcb, \
++			      0xa1, 0xaa, 0x5e, 0x70, 0xcb, 0xb1, 0xe8, 0x65)
++
+ #define MEI_UUID_ANY NULL_UUID_LE
+ 
+ /**
+@@ -549,6 +552,16 @@ static void pxp_is_ready(struct mei_cl_device *cldev)
+ 	}
+ }
+ 
++/**
++ * keep_on_reset - set keep on reset
++ *
++ * @cldev: me clients device
++ */
++static void keep_on_reset(struct mei_cl_device *cldev)
++{
++	cldev->keep_on_reset = 1;
++}
++
+ #define MEI_FIXUP(_uuid, _hook) { _uuid, _hook }
+ 
+ static struct mei_fixup {
+@@ -566,6 +579,7 @@ static struct mei_fixup {
+ 	MEI_FIXUP(MEI_UUID_HDCP, whitelist),
+ 	MEI_FIXUP(MEI_UUID_ANY, vt_support),
+ 	MEI_FIXUP(MEI_UUID_PAVP, pxp_is_ready),
++	MEI_FIXUP(MEI_UUID_WLAN, keep_on_reset),
+ };
+ 
+ /**
+diff --git a/drivers/misc/mei/bus.c b/drivers/misc/mei/bus.c
+index cfb87ab8667f..a3ece782b5f4 100644
+--- a/drivers/misc/mei/bus.c
++++ b/drivers/misc/mei/bus.c
+@@ -1507,6 +1507,22 @@ void mei_cl_bus_remove_devices(struct mei_device *bus)
+ 	mutex_unlock(&bus->cl_bus_lock);
+ }
+ 
++/**
++ * mei_cl_bus_remove_devices_reset - remove all devices from the bus in reset flow
++ *
++ * @bus: mei device
++ */
++void mei_cl_bus_remove_devices_reset(struct mei_device *bus)
++{
++	struct mei_cl_device *cldev, *next;
++
++	guard(mutex)(&bus->cl_bus_lock);
++
++	list_for_each_entry_safe(cldev, next, &bus->device_list, bus_list) {
++		if (!cldev->keep_on_reset)
++			mei_cl_bus_remove_device(cldev);
++	}
++}
+ 
+ /**
+  * mei_cl_bus_dev_init - allocate and initializes an mei client devices
+diff --git a/drivers/misc/mei/init.c b/drivers/misc/mei/init.c
+index 6df935770f35..6324e2c5f0c4 100644
+--- a/drivers/misc/mei/init.c
++++ b/drivers/misc/mei/init.c
+@@ -288,6 +288,11 @@ static void mei_reset_work(struct work_struct *work)
+ 	mei_clear_interrupts(dev);
+ 	mei_synchronize_irq(dev);
+ 
++	scoped_guard(mutex, &dev->device_lock)
++		mei_cl_all_disconnect(dev);
++
++	mei_cl_bus_remove_devices_reset(dev);
++
+ 	scoped_guard(mutex, &dev->device_lock) {
+ 		ret = mei_reset(dev);
+ 		if (dev->dev_state == MEI_DEV_DISABLED) {
+diff --git a/drivers/misc/mei/mei_dev.h b/drivers/misc/mei/mei_dev.h
+index 15b6d23e6958..40b71c3acfdf 100644
+--- a/drivers/misc/mei/mei_dev.h
++++ b/drivers/misc/mei/mei_dev.h
+@@ -405,6 +405,7 @@ ssize_t __mei_cl_recv(struct mei_cl *cl, u8 *buf, size_t length, u8 *vtag,
+ bool mei_cl_bus_rx_event(struct mei_cl *cl);
+ bool mei_cl_bus_notify_event(struct mei_cl *cl);
+ void mei_cl_bus_remove_devices(struct mei_device *bus);
++void mei_cl_bus_remove_devices_reset(struct mei_device *bus);
+ int mei_cl_bus_init(void);
+ void mei_cl_bus_exit(void);
+ 
+diff --git a/include/linux/mei_cl_bus.h b/include/linux/mei_cl_bus.h
+index d5d29451eabf..3c4b5fa54324 100644
+--- a/include/linux/mei_cl_bus.h
++++ b/include/linux/mei_cl_bus.h
+@@ -37,6 +37,7 @@ typedef void (*mei_cldev_cb_t)(struct mei_cl_device *cldev);
+  *
+  * @do_match: whether the device can be matched with a driver
+  * @is_added: device is already scanned
++ * @keep_on_reset: keep device alive while resetting
+  * @priv_data: client private data
+  */
+ struct mei_cl_device {
+@@ -55,6 +56,7 @@ struct mei_cl_device {
+ 
+ 	unsigned int do_match:1;
+ 	unsigned int is_added:1;
++	unsigned int keep_on_reset:1;
+ 
+ 	void *priv_data;
+ };
+
+-- 
+2.53.0
+
+

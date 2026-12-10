@@ -1,0 +1,138 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Tangudu Tilak Tirumalesh <tilak.tirumalesh.tangudu@intel.com>
+Date: Fri, 27 Nov 2026 18:38:18 +0530
+Subject: [PATCH] drm/xe/multi_queue: Expose CGP address to debug tools via
+ PPHWSP
+
+The Context Group Page (CGP) has the queues of a multi queue group and
+their LRCAs. Store its address in the PPHWSP of the group's primary
+queue, so debug tools can find it.
+
+The address is written before the group is registered with GuC and
+rewritten after a VF migration GGTT rebase.
+
+v2:
+- Use decimal PPHWSP offset, u32 address with xe_map_write32() and assert
+  a single LRC in the rebase path (Niranjana)
+- Move the DOC note after the CGP GuC interface description (Niranjana)
+
+Assisted-by: LLM
+Signed-off-by: Tangudu Tilak Tirumalesh <tilak.tirumalesh.tangudu@intel.com>
+Reviewed-by: Niranjana Vishwanathapura <niranjana.vishwanathapura@intel.com>
+Link: https://patch.msgid.link/20261127130818.1382215-3-tilak.tirumalesh.tangudu@intel.com
+Signed-off-by: Shuicheng Lin <shuicheng.lin@intel.com>
+(cherry-picked from 7793e539ce0d8ac7e3ea96c0c6e8549d194f9383 drm-tip)
+Signed-off-by: Akanksha Hotta <akanksha.hotta@intel.com>
+
+---
+ drivers/gpu/drm/xe/xe_exec_queue.c |  7 +++++++
+ drivers/gpu/drm/xe/xe_guc_submit.c |  3 +++
+ drivers/gpu/drm/xe/xe_lrc.c        | 21 +++++++++++++++++++++
+ drivers/gpu/drm/xe/xe_lrc.h        |  1 +
+ 4 files changed, 32 insertions(+)
+
+diff --git a/drivers/gpu/drm/xe/xe_exec_queue.c b/drivers/gpu/drm/xe/xe_exec_queue.c
+index ddd9e38aa80b..b1a8ef66ea47 100644
+--- a/drivers/gpu/drm/xe/xe_exec_queue.c
++++ b/drivers/gpu/drm/xe/xe_exec_queue.c
+@@ -1926,6 +1926,13 @@ int xe_exec_queue_contexts_hwsp_rebase(struct xe_exec_queue *q, void *scratch)
+ 
+ 		xe_lrc_update_memirq_regs_with_address(lrc, q->hwe, scratch);
+ 		xe_lrc_update_hwctx_regs_with_address(lrc);
++		if (xe_exec_queue_is_multi_queue_primary(q)) {
++			struct xe_bo *cgp_bo = q->multi_queue.group->cgp_bo;
++
++			/* Multi queue group primary always has a single LRC */
++			xe_assert(gt_to_xe(q->gt), !i);
++			xe_lrc_set_cgp_gfxaddress(lrc, xe_bo_ggtt_addr(cgp_bo));
++		}
+ 		err = xe_lrc_setup_wa_bb_with_scratch(lrc, q->hwe, scratch);
+ 		xe_lrc_put(lrc);
+ 		if (err)
+diff --git a/drivers/gpu/drm/xe/xe_guc_submit.c b/drivers/gpu/drm/xe/xe_guc_submit.c
+index f84848e00eaf..3b8c0e84d632 100644
+--- a/drivers/gpu/drm/xe/xe_guc_submit.c
++++ b/drivers/gpu/drm/xe/xe_guc_submit.c
+@@ -778,6 +778,8 @@ struct guc_ctxt_registration_info {
+  * The primary queue (Q0) represents the multi queue group context in GuC and
+  * submission on any queue of the group must be through Q0 GuC interface only.
+  *
++ * The CGP address is also stored in the PPHWSP of Q0, for use by debug tools.
++ *
+  * As it is not required to register secondary queues with GuC, the secondary queue
+  * context ids in the CGP are populated with Q0 context id.
+  */
+@@ -1051,6 +1053,7 @@ static void register_exec_queue(struct xe_exec_queue *q, int ctx_type)
+ 
+ 		info.cgp_lo = xe_bo_ggtt_addr(group->cgp_bo);
+ 		info.cgp_hi = 0;
++		xe_lrc_set_cgp_gfxaddress(lrc, info.cgp_lo);
+ 	}
+ 
+ 	if (xe_exec_queue_is_parallel(q)) {
+diff --git a/drivers/gpu/drm/xe/xe_lrc.c b/drivers/gpu/drm/xe/xe_lrc.c
+index 54d50b1b28eb..329e0ac571c2 100644
+--- a/drivers/gpu/drm/xe/xe_lrc.c
++++ b/drivers/gpu/drm/xe/xe_lrc.c
+@@ -705,5 +705,6 @@ u32 xe_lrc_pphwsp_offset(struct xe_lrc *lrc)
+ 
+ #define LRC_CTX_JOB_TIMESTAMP_OFFSET 512
+ #define LRC_ENGINE_ID_PPHWSP_OFFSET 1024
++#define LRC_CGP_GFXADDRESS_PPHWSP_OFFSET 1472
+ #define LRC_PARALLEL_PPHWSP_OFFSET 2048
+ 
+@@ -764,6 +765,11 @@ static inline u32 __xe_lrc_parallel_offset(struct xe_lrc *lrc)
+ 	return xe_lrc_pphwsp_offset(lrc) + LRC_PARALLEL_PPHWSP_OFFSET;
+ }
+ 
++static inline u32 __xe_lrc_cgp_gfxaddress_offset(struct xe_lrc *lrc)
++{
++	return xe_lrc_pphwsp_offset(lrc) + LRC_CGP_GFXADDRESS_PPHWSP_OFFSET;
++}
++
+ static inline u32 __xe_lrc_engine_id_offset(struct xe_lrc *lrc)
+ {
+ 	return xe_lrc_pphwsp_offset(lrc) + LRC_ENGINE_ID_PPHWSP_OFFSET;
+@@ -843,5 +849,6 @@ DECL_MAP_ADDR_HELPERS(ctx_timestamp, lrc->bo)
+ DECL_MAP_ADDR_HELPERS(ctx_timestamp_udw, lrc->bo)
+ DECL_MAP_ADDR_HELPERS(parallel, lrc->bo)
++DECL_MAP_ADDR_HELPERS(cgp_gfxaddress, lrc->bo)
+ DECL_MAP_ADDR_HELPERS(indirect_ring, lrc->bo)
+ DECL_MAP_ADDR_HELPERS(engine_id, lrc->bo)
+ DECL_MAP_ADDR_HELPERS(queue_timestamp, lrc->bo)
+@@ -949,6 +956,20 @@ u32 xe_lrc_ggtt_addr(struct xe_lrc *lrc)
+ 	return __xe_lrc_pphwsp_ggtt_addr(lrc);
+ }
+ 
++/**
++ * xe_lrc_set_cgp_gfxaddress() - Store the CGP GGTT address in PPHWSP
++ * @lrc: LRC of the multi queue group primary
++ * @cgp_ggtt_addr: GGTT address of the Context Group Page
++ */
++void xe_lrc_set_cgp_gfxaddress(struct xe_lrc *lrc, u32 cgp_ggtt_addr)
++{
++	struct xe_device *xe = lrc_to_xe(lrc);
++	struct iosys_map map = __xe_lrc_cgp_gfxaddress_map(lrc);
++
++	xe_assert(xe, IS_ALIGNED(cgp_ggtt_addr, SZ_4K));
++	xe_map_write32(xe, &map, cgp_ggtt_addr);
++}
++
+ u32 xe_lrc_indirect_ring_ggtt_addr(struct xe_lrc *lrc)
+ {
+ 	if (!xe_lrc_has_indirect_ring_state(lrc))
+diff --git a/drivers/gpu/drm/xe/xe_lrc.h b/drivers/gpu/drm/xe/xe_lrc.h
+index 840f303db97e..6338ca244b4c 100644
+--- a/drivers/gpu/drm/xe/xe_lrc.h
++++ b/drivers/gpu/drm/xe/xe_lrc.h
+@@ -124,6 +124,7 @@ bool xe_lrc_ring_is_idle(struct xe_lrc *lrc);
+ 
+ u32 xe_lrc_indirect_ring_ggtt_addr(struct xe_lrc *lrc);
+ u32 xe_lrc_ggtt_addr(struct xe_lrc *lrc);
++void xe_lrc_set_cgp_gfxaddress(struct xe_lrc *lrc, u32 cgp_ggtt_addr);
+ u32 *xe_lrc_regs(struct xe_lrc *lrc);
+ void xe_lrc_update_hwctx_regs_with_address(struct xe_lrc *lrc);
+ void xe_default_lrc_update_memirq_regs_with_address(struct xe_hw_engine *hwe);
+-- 
+2.43.0
+

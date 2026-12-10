@@ -1,0 +1,34 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Harish Chegondi <harish.chegondi@intel.com>
+Date: Thu, 10 Dec 2026 16:51:21 +0300
+Subject: [PATCH] [TEMP] drm/xe/eu_stall: Don't clear the buffer address when disabling EU stall
+
+Do not clear the EU stall data buffer base address when disabling
+EU stall sampling. There can be memory writes to the EU stall buffer
+in progress when EU stall is disabled. Clearing the buffer address in
+the register can cause any in progress memory writes to error.
+Use xe_gt_mcr_multicast_rmw() to clear just the enable bit.
+
+Bspec: 60997
+Signed-off-by: Harish Chegondi <harish.chegondi@intel.com>
+Fixes: 9a0b11d4cf3b ("drm/xe/eustall: Add support to init, enable and disable EU stall sampling")
+
+---
+ drivers/gpu/drm/xe/xe_eu_stall.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+(cherry-picked from https://patchwork.freedesktop.org/patch/778197/?series=181061&rev=1)
+Signed-off-by: Akanksha Hotta <akanksha.hotta@intel.com>
+
+diff --git a/drivers/gpu/drm/xe/xe_eu_stall.c b/drivers/gpu/drm/xe/xe_eu_stall.c
+index c728f8f4f25e..0628f98df394 100644
+--- a/drivers/gpu/drm/xe/xe_eu_stall.c
++++ b/drivers/gpu/drm/xe/xe_eu_stall.c
+@@ -889,7 +889,7 @@ static int xe_eu_stall_disable_locked(struct xe_eu_stall_data_stream *stream)
+ 
+ 	stream->enabled = false;
+ 
+-	xe_gt_mcr_multicast_write(gt, XEHPC_EUSTALL_BASE, 0);
++	xe_gt_mcr_multicast_rmw(gt, XEHPC_EUSTALL_BASE, XEHPC_EUSTALL_BASE_ENABLE_SAMPLING, 0);
+ 
+ 	cancel_delayed_work_sync(&stream->buf_poll_work);
+ 

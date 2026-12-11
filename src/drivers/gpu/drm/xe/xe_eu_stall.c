@@ -41,6 +41,9 @@
 #define REQ_EUSTALL_DISABLE	REG_BIT(6)
 #define ACK_EUSTALL_DISABLE	0
 
+#define ENABLE_TDL_CLK_GATING	true
+#define DISABLE_TDL_CLK_GATING	false
+
 static size_t per_xecore_buf_size = SZ_512K;
 
 struct per_xecore_buf {
@@ -687,6 +690,21 @@ static int xe_eu_stall_data_buf_alloc(struct xe_eu_stall_data_stream *stream,
 	return 0;
 }
 
+static void toggle_tdl_clk_gating(struct xe_gt *gt, bool enable)
+{
+	guard(xe_pm_runtime)(gt_to_xe(gt));
+	CLASS(xe_force_wake, fw_ref)(gt_to_fw(gt), XE_FW_RENDER);
+	if (!xe_force_wake_ref_has_domain(fw_ref.domains, XE_FW_RENDER)) {
+		xe_gt_err(gt, "Failed to acquire render forcewake.\n");
+		return;
+	}
+
+	if (enable)
+		xe_gt_mcr_multicast_rmw(gt, SUBSLICE_UNIT_LEVEL_CLKGATE2, TDLUNIT_CLKGATE_DIS, 0);
+	else
+		xe_gt_mcr_multicast_rmw(gt, SUBSLICE_UNIT_LEVEL_CLKGATE2, 0, TDLUNIT_CLKGATE_DIS);
+}
+
 static int xe_eu_stall_stream_enable(struct xe_eu_stall_data_stream *stream)
 {
 	u32 write_ptr_reg, write_ptr, read_ptr_reg, reg_value;
@@ -719,12 +737,6 @@ static int xe_eu_stall_stream_enable(struct xe_eu_stall_data_stream *stream)
 	if (XE_GT_WA(gt, 22016596838))
 		xe_gt_mcr_multicast_write(gt, ROW_CHICKEN2,
 					  REG_MASKED_FIELD_ENABLE(DISABLE_DOP_GATING));
-
-	if (gt_to_xe(gt)->info.platform == XE_CRESCENTISLAND) {
-		reg_value = xe_gt_mcr_unicast_read_any(gt, SUBSLICE_UNIT_LEVEL_CLKGATE2);
-		reg_value |= TDLUNIT_CLKGATE_DIS;
-		xe_gt_mcr_multicast_write(gt, SUBSLICE_UNIT_LEVEL_CLKGATE2, reg_value);
-	}
 
 	for_each_dss_steering(xecore, gt, group, instance) {
 		write_ptr_reg = xe_gt_mcr_unicast_read(gt, XEHPC_EUSTALL_REPORT, group, instance);
@@ -871,7 +883,6 @@ static int xe_eu_stall_enable_locked(struct xe_eu_stall_data_stream *stream)
 static int xe_eu_stall_disable_locked(struct xe_eu_stall_data_stream *stream)
 {
 	struct xe_gt *gt = stream->gt;
-	u32 reg_value;
 	int ret = 0;
 
 	if (!stream->enabled)
@@ -879,15 +890,9 @@ static int xe_eu_stall_disable_locked(struct xe_eu_stall_data_stream *stream)
 
 	stream->enabled = false;
 
-	xe_gt_mcr_multicast_write(gt, XEHPC_EUSTALL_BASE, 0);
+	xe_gt_mcr_multicast_rmw(gt, XEHPC_EUSTALL_BASE, XEHPC_EUSTALL_BASE_ENABLE_SAMPLING, 0);
 
 	cancel_delayed_work_sync(&stream->buf_poll_work);
-
-	if (gt_to_xe(gt)->info.platform == XE_CRESCENTISLAND) {
-		reg_value = xe_gt_mcr_unicast_read_any(gt, SUBSLICE_UNIT_LEVEL_CLKGATE2);
-		reg_value &= ~TDLUNIT_CLKGATE_DIS;
-		xe_gt_mcr_multicast_write(gt, SUBSLICE_UNIT_LEVEL_CLKGATE2, reg_value);
-	}
 
 	if (XE_GT_WA(gt, 22016596838))
 		xe_gt_mcr_multicast_write(gt, ROW_CHICKEN2,
@@ -942,6 +947,7 @@ static int xe_eu_stall_stream_close(struct inode *inode, struct file *file)
 	xe_eu_stall_disable_locked(stream);
 	xe_eu_stall_data_buf_destroy(stream);
 	xe_eu_stall_stream_free(stream);
+	toggle_tdl_clk_gating(gt, ENABLE_TDL_CLK_GATING);
 	mutex_unlock(&gt->eu_stall->stream_lock);
 
 	drm_dev_put(&gt->tile->xe->drm);
@@ -994,6 +1000,7 @@ static int xe_eu_stall_stream_open_locked(struct drm_device *dev,
 		goto err_destroy;
 	}
 
+	toggle_tdl_clk_gating(gt, DISABLE_TDL_CLK_GATING);
 	/* Take a reference on the driver that will be kept with stream_fd
 	 * until its release.
 	 */

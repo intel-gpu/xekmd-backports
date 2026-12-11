@@ -1,0 +1,33 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Balasubramani Vivekanandan <balasubramani.vivekanandan@intel.com>
+Date: Wed, 9 Dec 2026 15:33:01 +0530
+Subject: [PATCH] [TEMP] drm/xe: Enable read L3 caching for all engines
+
+L3 caching for CS reads was enabled only for Compute as recommended by
+the Bspec.
+However, it was a typo in the Bspec. It should be enabled for all
+engines. Bspec has been corrected.
+
+Bspec: 72161
+Fixes: 328e089bfb376 ("drm/xe: Leverage ComputeCS read L3 caching")
+Signed-off-by: Balasubramani Vivekanandan <balasubramani.vivekanandan@intel.com>
+(cherry-picked from https://patchwork.freedesktop.org/patch/778919/?series=181226&rev=1)
+Signed-off-by: Akanksha Hotta <akanksha.hotta@intel.com>
+
+---
+ drivers/gpu/drm/xe/xe_hw_engine.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_hw_engine.c b/drivers/gpu/drm/xe/xe_hw_engine.c
+index 959661ecb1a26..ec97931ebcbe3 100644
+--- a/drivers/gpu/drm/xe/xe_hw_engine.c
++++ b/drivers/gpu/drm/xe/xe_hw_engine.c
+@@ -413,7 +413,7 @@ static u32 ring_cmd_cctl_val(struct xe_gt *gt, struct xe_hw_engine *hwe)
+ 	struct xe_device *xe = gt_to_xe(gt);
+ 	u8 mocs_read_idx = gt->mocs.uc_index;
+ 
+-	if (hwe->class == XE_ENGINE_CLASS_COMPUTE && IS_DGFX(xe) &&
++	if (IS_DGFX(xe) &&
+ 	    (GRAPHICS_VER(xe) >= 20 || xe->info.platform == XE_PVC))
+ 		mocs_read_idx = gt->mocs.wb_index;
+ 

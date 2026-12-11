@@ -40,6 +40,12 @@ This format provides direct traceability to the Xe KMD Backport and OOT-backport
 
 | Release version | Source | SHA | Commit header |
 |---|---|---|---|
+| `xebr_v7.3.27_261118.20` | | | |
+| | drm-tip | [`7f774f33c`](<https://gitlab.freedesktop.org/drm/tip/-/commit/7f774f33c083448ef01d6d4e29b373bc8f755c9c>) | drm/xe/guc: Set CGP info only for multi queue primary |
+| | drm-tip | [`7793e539c`](<https://gitlab.freedesktop.org/drm/tip/-/commit/7793e539ce0d8ac7e3ea96c0c6e8549d194f9383>) | drm/xe/multi_queue: Expose CGP address to debug tools via PPHWSP |
+| | ML v1 | [Patchwork](<https://patchwork.freedesktop.org/patch/778198/?series=181061&rev=1>) | &#91;TEMP&#93; drm/xe/eu_stall: Disable TDL clk gating during EU stall sampling |
+| | ML v1 | [Patchwork](<https://patchwork.freedesktop.org/patch/778197/?series=181061&rev=1>) | &#91;TEMP&#93; drm/xe/eu_stall: Don't clear the buffer address when disabling EU stall |
+| | ML v1 | [Patchwork](<https://patchwork.freedesktop.org/patch/778199/?series=181061&rev=1>) | &#91;TEMP&#93; drm/xe/mcr: Add a function for multicast Read-Modify-Write |
 | `xebr_v7.3.26_261118.20` | | | |
 | | oot-backport/main | [`31e8a157b`](<https://github.com/intel-gpu/xekmd-backports/commit/31e8a157bc3a3c9ea438d5cb720fba87bb2f106f>) | autotools/m4: Fix shmem_writeout() probe failing on unused variable |
 | | ML v2 | [Patchwork](<https://patchwork.freedesktop.org/series/173403/#rev2>) | &#91;TEMP&#93; drm/xe/i2c: Expose AMC Alert reason sysfs |

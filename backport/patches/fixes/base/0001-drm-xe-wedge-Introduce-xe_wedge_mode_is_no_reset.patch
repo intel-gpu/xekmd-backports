@@ -1,14 +1,18 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Raag Jadav <raag.jadav@intel.com>
 Date: Thu, 19 Nov 2026 15:52:18 +0530
-Subject: [PATCH] [TEMP] drm/xe/wedge: Introduce xe_wedge_mode_is_no_reset()
+Subject: [PATCH] drm/xe/wedge: Introduce xe_wedge_mode_is_no_reset()
+
 Convert open-coded XE_WEDGED_MODE_UPON_ANY_HANG_NO_RESET check into its
 own helper.
 
 Signed-off-by: Raag Jadav <raag.jadav@intel.com>
 Reviewed-by: Riana Tauro <riana.tauro@intel.com>
-(cherry-picked from https://patchwork.freedesktop.org/series/178946/#rev3)
-Signed-off-by: Pravalika Gurram <pravalika.gurram@intel.com>
+Link: https://patch.msgid.link/20261119102344.2053821-3-raag.jadav@intel.com
+Signed-off-by: Riana Tauro <riana.tauro@intel.com>
+(cherry-picked from c7e8bd650f5e216befd1ce0c7e81123e24b01736 drm-tip)
+Signed-off-by: Akanksha Hotta <akanksha.hotta@intel.com>
+
 ---
  drivers/gpu/drm/xe/xe_drm_ras.c     | 2 +-
  drivers/gpu/drm/xe/xe_guc_ads.c     | 3 ++-
@@ -20,7 +24,7 @@ Signed-off-by: Pravalika Gurram <pravalika.gurram@intel.com>
  7 files changed, 15 insertions(+), 9 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/xe_drm_ras.c b/drivers/gpu/drm/xe/xe_drm_ras.c
-index 3ca6c8234..86c589437 100644
+index 3ca6c82345dd..86c589437a9f 100644
 --- a/drivers/gpu/drm/xe/xe_drm_ras.c
 +++ b/drivers/gpu/drm/xe/xe_drm_ras.c
 @@ -21,7 +21,7 @@ static const char * const error_severity[] = DRM_XE_RAS_ERROR_SEVERITY_NAMES;
@@ -33,7 +37,7 @@ index 3ca6c8234..86c589437 100644
  
  	if (!info || !info[error_id].name)
 diff --git a/drivers/gpu/drm/xe/xe_guc_ads.c b/drivers/gpu/drm/xe/xe_guc_ads.c
-index f275e484c..ba5127f50 100644
+index 0e1674a394b6..f333480f94e5 100644
 --- a/drivers/gpu/drm/xe/xe_guc_ads.c
 +++ b/drivers/gpu/drm/xe/xe_guc_ads.c
 @@ -30,6 +30,7 @@
@@ -44,7 +48,7 @@ index f275e484c..ba5127f50 100644
  
  /* Slack of a few additional entries per engine */
  #define ADS_REGSET_EXTRA_MAX	8
-@@ -550,7 +551,7 @@ static void guc_policies_init(struct xe_guc_ads *ads)
+@@ -544,7 +545,7 @@ static void guc_policies_init(struct xe_guc_ads *ads)
  	ads_blob_write(ads, policies.max_num_work_items,
  		       GLOBAL_POLICY_MAX_NUM_WI);
  
@@ -54,7 +58,7 @@ index f275e484c..ba5127f50 100644
  
  	ads_blob_write(ads, policies.global_flags, global_flags);
 diff --git a/drivers/gpu/drm/xe/xe_guc_capture.c b/drivers/gpu/drm/xe/xe_guc_capture.c
-index df0b73ab4..0622ab437 100644
+index 0fd68b41d412..e528b3e9d158 100644
 --- a/drivers/gpu/drm/xe/xe_guc_capture.c
 +++ b/drivers/gpu/drm/xe/xe_guc_capture.c
 @@ -35,6 +35,7 @@
@@ -65,7 +69,7 @@ index df0b73ab4..0622ab437 100644
  
  /*
   * struct __guc_capture_bufstate
-@@ -1964,7 +1965,7 @@ xe_guc_capture_get_matching_and_lock(struct xe_exec_queue *q)
+@@ -1962,7 +1963,7 @@ xe_guc_capture_get_matching_and_lock(struct xe_exec_queue *q)
  
  	xe = gt_to_xe(q->gt);
  
@@ -75,10 +79,10 @@ index df0b73ab4..0622ab437 100644
  
  	if (!xe_device_uc_enabled(xe))
 diff --git a/drivers/gpu/drm/xe/xe_guc_submit.c b/drivers/gpu/drm/xe/xe_guc_submit.c
-index 56c19f1ac..f1e27e713 100644
+index 38069be11aa5..219558d08d84 100644
 --- a/drivers/gpu/drm/xe/xe_guc_submit.c
 +++ b/drivers/gpu/drm/xe/xe_guc_submit.c
-@@ -1428,7 +1428,7 @@ void xe_guc_submit_wedge(struct xe_guc *guc)
+@@ -1436,7 +1436,7 @@ void xe_guc_submit_wedge(struct xe_guc *guc)
  	if (!guc->submission_state.initialized)
  		return;
  
@@ -87,7 +91,7 @@ index 56c19f1ac..f1e27e713 100644
  		mutex_lock(&guc->submission_state.lock);
  		xa_for_each(&guc->submission_state.exec_queue_lookup, index, q)
  			if (xe_exec_queue_get_unless_zero(q))
-@@ -1449,7 +1449,7 @@ static bool guc_submit_hint_wedged(struct xe_guc *guc)
+@@ -1456,7 +1456,7 @@ static bool guc_submit_hint_wedged(struct xe_guc *guc)
  {
  	struct xe_device *xe = guc_to_xe(guc);
  
@@ -97,10 +101,10 @@ index 56c19f1ac..f1e27e713 100644
  
  	if (xe_wedged(xe))
 diff --git a/drivers/gpu/drm/xe/xe_pci_error.c b/drivers/gpu/drm/xe/xe_pci_error.c
-index 6b75d6fd0..9cf2e7892 100644
+index d288bb291aa1..fc6ff71d84a0 100644
 --- a/drivers/gpu/drm/xe/xe_pci_error.c
 +++ b/drivers/gpu/drm/xe/xe_pci_error.c
-@@ -128,7 +128,7 @@ static pci_ers_result_t xe_pci_error_mmio_enabled(struct pci_dev *pdev)
+@@ -179,7 +179,7 @@ static pci_ers_result_t xe_pci_error_mmio_enabled(struct pci_dev *pdev)
  	action = xe_ras_process_errors(xe);
  
  	/* User wants to debug the error, prevent reset */
@@ -110,10 +114,10 @@ index 6b75d6fd0..9cf2e7892 100644
  		return PCI_ERS_RESULT_DISCONNECT;
  	}
 diff --git a/drivers/gpu/drm/xe/xe_wedge.c b/drivers/gpu/drm/xe/xe_wedge.c
-index 2f35937c5..ca62190d6 100644
+index 827fae058976..e48cca34d660 100644
 --- a/drivers/gpu/drm/xe/xe_wedge.c
 +++ b/drivers/gpu/drm/xe/xe_wedge.c
-@@ -117,7 +117,7 @@ void xe_wedge_declare(struct xe_device *xe, unsigned long method)
+@@ -157,7 +157,7 @@ void xe_wedge_declare(struct xe_device *xe, unsigned long method)
  	 * hangs, so wedge the device with 'none' recovery method and have
  	 * it available to the user for debugging.
  	 */
@@ -122,7 +126,7 @@ index 2f35937c5..ca62190d6 100644
  		xe->wedged.method = DRM_WEDGE_RECOVERY_NONE;
  	else
  		xe->wedged.method = method;
-@@ -163,8 +163,7 @@ static bool wedge_mode_needs_policy_update(struct xe_device *xe, enum xe_wedged_
+@@ -203,8 +203,7 @@ static bool wedge_mode_needs_policy_update(struct xe_device *xe, enum xe_wedged_
  	if (xe->wedged.mode == mode)
  		return false;
  
@@ -133,7 +137,7 @@ index 2f35937c5..ca62190d6 100644
  
  	return false;
 diff --git a/drivers/gpu/drm/xe/xe_wedge.h b/drivers/gpu/drm/xe/xe_wedge.h
-index 3b5499dfc..cfb333d4c 100644
+index f2cab855db35..edb5174c5a75 100644
 --- a/drivers/gpu/drm/xe/xe_wedge.h
 +++ b/drivers/gpu/drm/xe/xe_wedge.h
 @@ -17,6 +17,11 @@ static inline bool xe_wedged(struct xe_device *xe)

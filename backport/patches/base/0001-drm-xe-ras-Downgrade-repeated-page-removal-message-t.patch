@@ -1,0 +1,52 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mallesh Koujalagi <mallesh.koujalagi@intel.com>
+Date: Wed, 9 Dec 2026 15:33:01 +0530
+Subject: [PATCH] drm/xe/ras: Downgrade repeated page removal message to debug
+
+Repeated errors on pages already hard-offlined by firmware only trigger
+removal from the offline queue. Log these events at debug level to
+avoid unnecessary dmesg noise.
+
+Keep info-level logging for other page removals.
+
+Cc: Rodrigo Vivi <rodrigo.vivi@intel.com>
+Cc: Riana Tauro <riana.tauro@intel.com>
+Cc: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Cc: Tejas Upadhyay <tejas.upadhyay@intel.com>
+Signed-off-by: Mallesh Koujalagi <mallesh.koujalagi@intel.com>
+Reviewed-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+Reviewed-by: Riana Tauro <riana.tauro@intel.com>
+Link: https://patch.msgid.link/20261209100259.2440988-5-mallesh.koujalagi@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+(cherry-picked from c049329c353ca678c71db1408855cc0ec4f1418d linux-next)
+Signed-off-by: Akanksha Hotta <akanksha.hotta@intel.com>
+
+---
+ drivers/gpu/drm/xe/xe_ras.c | 7 ++++++-
+ 1 file changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_ras.c b/drivers/gpu/drm/xe/xe_ras.c
+index 1f41481274f8..148353db5655 100644
+--- a/drivers/gpu/drm/xe/xe_ras.c
++++ b/drivers/gpu/drm/xe/xe_ras.c
+@@ -303,11 +303,16 @@ static int send_page_offline_cmd(struct xe_device *xe, u64 page_address,
+ 	if (action == XE_RAS_PAGE_ACTION_OFFLINE) {
+ 		ret = xa_err(xa_store(&state->offlined_pages,
+ 				      page_address >> XE_PTE_SHIFT,
+ 				      XE_RAS_PAGE_OFFLINED, GFP_KERNEL));
+ 		if (ret)
+ 			xe_err(xe, "Failed to store offlined page 0x%llx: %d\n", page_address,
+ 			       ret);
+-	}
++	} else if (xa_load(&state->offlined_pages, page_address >> XE_PTE_SHIFT)) {
++		xe_dbg(xe, "[RAS]: Page address 0x%llx already offlined, removed from queue\n",
++		       page_address);
++	} else {
++		xe_info(xe, "[RAS]: Page address 0x%llx removed from queue\n", page_address);
++	}
+ 
+ 	return 0;
+ }
+-- 
+2.43.0
+

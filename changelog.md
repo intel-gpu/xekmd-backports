@@ -40,6 +40,15 @@ This format provides direct traceability to the Xe KMD Backport and OOT-backport
 
 | Release version | Source | SHA | Commit header |
 |---|---|---|---|
+| `xebr_v7.3.30_261118.20` | | | |
+| | ML v1 | [Patchwork](<https://patchwork.freedesktop.org/patch/778919/?series=181226&rev=1>) | &#91;TEMP&#93; drm/xe: Enable read L3 caching for all engines |
+| | linux-next | [`c049329c3`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=c049329c353ca678c71db1408855cc0ec4f1418d>) | drm/xe/ras: Downgrade repeated page removal message to debug |
+| | linux-next | [`7f95ee347`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=7f95ee3475af00d483be128a238e737e251dc446>) | drm/xe/ras: Skip reports for repeated DB-ECC errors |
+| | ML | [Patchwork](<https://lore.kernel.org/all/20261209-cri_long_timeouts-v1-0-7659b548b738@intel.com/>) | mei: Backport CSC timeout and reset handling changes |
+| | ML v3 | [Patchwork](<https://patchwork.freedesktop.org/series/178946/#rev3>) | &#91;TEMP&#93; drm/xe/drm_ras: Protect against unplugged or wedged device |
+| | ML v3 | [Patchwork](<https://patchwork.freedesktop.org/series/178946/#rev3>) | &#91;TEMP&#93; drm/xe/wedge: Introduce xe_wedge_mode_is_no_reset() |
+| | drm-tip | [`7c830292d`](<https://gitlab.freedesktop.org/drm/tip/-/commit/7c830292deb224dd23bee2792834b658bad06a63>) | drm/xe/drm_ras: Protect against unplugged or wedged device |
+| | drm-tip | [`c7e8bd650`](<https://gitlab.freedesktop.org/drm/tip/-/commit/c7e8bd650f5e216befd1ce0c7e81123e24b01736>) | drm/xe/wedge: Introduce xe_wedge_mode_is_no_reset() |
 | `xebr_v7.3.27_261118.20` | | | |
 | | drm-tip | [`7f774f33c`](<https://gitlab.freedesktop.org/drm/tip/-/commit/7f774f33c083448ef01d6d4e29b373bc8f755c9c>) | drm/xe/guc: Set CGP info only for multi queue primary |
 | | drm-tip | [`7793e539c`](<https://gitlab.freedesktop.org/drm/tip/-/commit/7793e539ce0d8ac7e3ea96c0c6e8549d194f9383>) | drm/xe/multi_queue: Expose CGP address to debug tools via PPHWSP |

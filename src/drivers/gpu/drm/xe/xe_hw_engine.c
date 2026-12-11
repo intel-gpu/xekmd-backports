@@ -413,7 +413,7 @@ static u32 ring_cmd_cctl_val(struct xe_gt *gt, struct xe_hw_engine *hwe)
 	struct xe_device *xe = gt_to_xe(gt);
 	u8 mocs_read_idx = gt->mocs.uc_index;
 
-	if (hwe->class == XE_ENGINE_CLASS_COMPUTE && IS_DGFX(xe) &&
+	if (IS_DGFX(xe) &&
 	    (GRAPHICS_VER(xe) >= 20 || xe->info.platform == XE_PVC))
 		mocs_read_idx = gt->mocs.wb_index;
 

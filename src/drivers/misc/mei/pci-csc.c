@@ -42,6 +42,7 @@ static int mei_csc_read_fws(const struct mei_device *mdev, int where, const char
 
 static int mei_csc_probe(struct pci_dev *pdev, const struct pci_device_id *ent)
 {
+	struct mei_dev_timeouts timeouts;
 	struct device *dev = &pdev->dev;
 	const struct mei_cfg *cfg;
 	char __iomem *registers;
@@ -67,8 +68,11 @@ static int mei_csc_probe(struct pci_dev *pdev, const struct pci_device_id *ent)
 	if (err)
 		return dev_err_probe(dev, err, "No usable DMA configuration.\n");
 
+	mei_fill_default_timeouts(&timeouts);
+	timeouts.hw_ready = mei_secs_to_jiffies(MEI_HW_READY_TIMEOUT_EXTENDED_SEC);
+
 	/* allocates and initializes the mei dev structure */
-	mdev = mei_me_dev_init(dev, cfg, false);
+	mdev = mei_me_dev_init(dev, cfg, &timeouts);
 	if (!mdev)
 		return -ENOMEM;
 

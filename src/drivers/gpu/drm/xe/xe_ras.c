@@ -313,6 +313,11 @@ static int send_page_offline_cmd(struct xe_device *xe, u64 page_address,
 		if (ret)
 			xe_err(xe, "Failed to store offlined page 0x%llx: %d\n", page_address,
 			       ret);
+	} else if (xa_load(&state->offlined_pages, page_address >> XE_PTE_SHIFT)) {
+		xe_dbg(xe, "[RAS]: Page address 0x%llx already offlined, removed from queue\n",
+		       page_address);
+	} else {
+		xe_info(xe, "[RAS]: Page address 0x%llx removed from queue\n", page_address);
 	}
 
 	return 0;
@@ -364,14 +369,14 @@ static int handle_page_offline(struct xe_device *xe, u64 page_address, bool noti
 			   page_address);
 		return ret;
 	case -EEXIST:
-		if (xa_load(&state->offlined_pages, page_address >> XE_PTE_SHIFT))
+		if (xa_load(&state->offlined_pages, page_address >> XE_PTE_SHIFT)) {
 			action = XE_RAS_PAGE_ACTION_REMOVE;
-		else
+		} else {
 			action = XE_RAS_PAGE_ACTION_OFFLINE;
-
-		xe_log_err(xe, DEVICE_MEMORY, ret,
-			   "Double-bit ECC error detected at physical address 0x%llx, page soft-offlined\n",
-			   page_address);
+			xe_log_err(xe, DEVICE_MEMORY, ret,
+				   "Double-bit ECC error detected at physical address 0x%llx, page soft-offlined\n",
+				   page_address);
+		}
 		break;
 	case -ENOMEM:
 		xe_log_err(xe, DEVICE_MEMORY, ret,
@@ -653,6 +658,17 @@ static void ras_send_error_event(struct xe_device *xe, u8 severity, u8 component
 	xe_drm_ras_event(xe, drm_component, drm_severity, value);
 }
 
+static bool is_page_hard_offlined(struct xe_device *xe, const struct xe_ras_error_array *arr)
+{
+	const struct xe_ras_memory_error *info = (const void *)arr->details;
+
+	return arr->counter.common.component == XE_RAS_COMP_DEVICE_MEMORY &&
+	       info->category == XE_RAS_MEMORY_DB_ECC &&
+	       IS_ALIGNED(info->sw_address, XE_PAGE_SIZE) &&
+	       !xe_ras_get_disable_vram_page_offline(xe) &&
+	       xa_load(&xe->ras.state.offlined_pages, info->sw_address >> XE_PTE_SHIFT);
+}
+
 static inline bool is_local_sw_error(u8 uncorr_type, u8 fault_code)
 {
 	return uncorr_type == LOCAL_UNCORR_ERROR &&
@@ -742,6 +758,7 @@ static u8 handle_device_memory_errors(struct xe_device *xe, struct xe_ras_error_
 {
 	struct xe_ras_memory_error *info = (void *)arr->details;
 	u8 cper_sev = ras_sev_to_cper_sev(arr->counter.common.severity);
+	bool page_was_hard_offlined;
 	int ret;
 
 	/*
@@ -778,8 +795,10 @@ static u8 handle_device_memory_errors(struct xe_device *xe, struct xe_ras_error_
 			break;
 		}
 
+		page_was_hard_offlined = is_page_hard_offlined(xe, arr);
 		ret = handle_page_offline(xe, info->sw_address, true);
-		xe_log_comp(xe, ret ? cper_sev : CPER_SEV_INFORMATIONAL,
+		if (!page_was_hard_offlined || ret)
+			xe_log_comp(xe, ret ? cper_sev : CPER_SEV_INFORMATIONAL,
 			    DEVICE_MEMORY, &arr->counter, sizeof(arr->counter),
 			    "Double-bit ECC error detected at sw address 0x%llx\n",
 			    info->sw_address);
@@ -985,18 +1004,21 @@ enum xe_ras_recovery_action xe_ras_process_errors(struct xe_device *xe)
 			struct xe_ras_error_array *arr = &response.arr[i];
 			enum xe_ras_recovery_action action;
 			u8 component, severity;
+			bool page_was_hard_offlined;
 
 			component = arr->counter.common.component;
 			severity = arr->counter.common.severity;
+			page_was_hard_offlined = is_page_hard_offlined(xe, arr);
 
 			if (!ras_counter_is_valid(xe, &arr->counter))
 				continue;
 
-			xe_info(xe, "[RAS]: %s %s detected\n", comp_to_str(component),
-				sev_to_str(severity));
+			if (!page_was_hard_offlined)
+				xe_info(xe, "[RAS]: %s %s detected\n", comp_to_str(component),
+					sev_to_str(severity));
 
 			/* Send event once per component */
-			if (!(sent & BIT(component))) {
+			if (!page_was_hard_offlined && !(sent & BIT(component))) {
 				sent |= BIT(component);
 				ras_send_error_event(xe, severity, component);
 			}

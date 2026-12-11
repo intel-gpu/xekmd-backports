@@ -3,18 +3,31 @@ From: Mika Kuoppala <mika.kuoppala@linux.intel.com>
 Date: Tue, 31 Jan 2023 11:40:42 +0200
 Subject: [PATCH] drm/xe/eudebug: Introduce discovery for resources
 
-Debugger connection can happen way after the client has
-created and destroyed arbitrary number of resources.
+A debugger connection can occur after a client has created
+and destroyed an arbitrary number of resources. To support
+this, we need to relay all currently existing resources to
+the debugger. The client is held on selected ioctls until
+this discovery process, run in the connect ioctl, is complete.
 
-We need to playback all currently existing resources for the
-debugger. The client is held until this so called discovery
-process, executed by workqueue, is complete.
+Based on discovery work by Maciej Patelczyk for the i915 driver.
 
-This patch is based on discovery work by Maciej Patelczyk
-for i915 driver.
-
-v2: - use rw_semaphore to block drm_ioctls during discovery (Matthew)
+v2: - use rw_semaphore to block DRM ioctls during discovery (Matthew)
     - only lock according to ioctl at play (Dominik)
+v4: - s/discovery_lock/ioctl_lock
+    - change lock to be per xe_file as is connections
+v5: - helper to get eudebug instance during discovery (Maciej)
+v6: - complete_all even if no client (Sashiko)
+    - don't flush on detach (Sashiko)
+v7: - guard close with ioctl lock (Sashiko)
+v8: - discovery lock comment fix (Maciej)
+v9: - disconnect on failed discovery (Sashiko)
+    - avoid close race (Sashiko)
+v10: - unordered discovery workqueue (Sashiko)
+v11: - -EBUSY only from the ioctls that wait for discovery, keep
+       -ENOTTY (review-prompts)
+v12: - discover in the connect ioctl, no worker, killable gate (Mika)
+v13: - exec queue uapi, helpers and exports moved to their users (Sashiko)
+     - scoped ioctl_lock in attach, no goto next to __free() (Sashiko)
 
 Cc: Matthew Brost <matthew.brost@intel.com>
 Cc: Dominik Grzegorzek <dominik.grzegorzek@intel.com>
@@ -22,49 +35,70 @@ Co-developed-by: Maciej Patelczyk <maciej.patelczyk@intel.com>
 Signed-off-by: Maciej Patelczyk <maciej.patelczyk@intel.com>
 Signed-off-by: Mika Kuoppala <mika.kuoppala@linux.intel.com>
 Acked-by: Matthew Brost <matthew.brost@intel.com> #locking
-Acked-by: Maciej Patelczyk <maciej.patelczyk@intel.com>
-(cherry-picked from commit 1b9f2298efc1f5bcce0cfd074cbcdece04153a25 eudebug-v3-xe3p-prelim)
-Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
+(cherry-picked from commit 282ce37ec942dc2242244cc3c2760d18c1993da0 eudebug-v11-xe3p-prelim)
+Signed-off-by: Kanaka Raju Nayana <kanaka.raju.nayana@intel.com>
 ---
- drivers/gpu/drm/xe/xe_device.c        |  10 +-
- drivers/gpu/drm/xe/xe_device.h        |  34 +++++++
- drivers/gpu/drm/xe/xe_device_types.h  |   6 ++
- drivers/gpu/drm/xe/xe_eudebug.c       | 135 +++++++++++++++++++++++++-
- drivers/gpu/drm/xe/xe_eudebug_types.h |   7 ++
- 5 files changed, 185 insertions(+), 7 deletions(-)
+ drivers/gpu/drm/xe/xe_device.c       | 24 +++++++-
+ drivers/gpu/drm/xe/xe_device.h       | 53 ++++++++++++++++
+ drivers/gpu/drm/xe/xe_device_types.h | 12 ++++
+ drivers/gpu/drm/xe/xe_eudebug.c      | 90 +++++++++++++++++++++++++++-
+ drivers/gpu/drm/xe/xe_eudebug.h      |  1 +
+ include/uapi/drm/xe_drm.h            |  8 +++
+ 6 files changed, 183 insertions(+), 5 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/xe_device.c b/drivers/gpu/drm/xe/xe_device.c
-index 83d726e73..0506cee91 100644
+index f7f1f7d2a..27c5bcd3a 100644
 --- a/drivers/gpu/drm/xe/xe_device.c
 +++ b/drivers/gpu/drm/xe/xe_device.c
-@@ -241,8 +241,11 @@ static long xe_drm_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+@@ -113,6 +113,10 @@ static int xe_file_open(struct drm_device *dev, struct drm_file *file)
+ 	mutex_init(&xef->exec_queue.lock);
+ 	xa_init_flags(&xef->exec_queue.xa, XA_FLAGS_ALLOC1);
+ 
++#if IS_ENABLED(CONFIG_DRM_XE_EUDEBUG)
++	init_rwsem(&xef->eudebug.ioctl_lock);
++#endif
++
+ 	file->driver_priv = xef;
+ 	kref_init(&xef->refcount);
+ 
+@@ -235,8 +239,16 @@ static long xe_drm_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
  
  	ACQUIRE(xe_pm_runtime_ioctl, pm)(xe);
  	ret = ACQUIRE_ERR(xe_pm_runtime_ioctl, &pm);
 -	if (ret >= 0)
 +	if (ret >= 0) {
-+		xe_eudebug_discovery_lock(xe, cmd);
++		int lock = xe_eudebug_discovery_lock(file, cmd);
++
++		if (lock < 0)
++			return lock;
++
  		ret = drm_ioctl(file, cmd, arg);
-+		xe_eudebug_discovery_unlock(xe, cmd);
++		if (lock)
++			xe_eudebug_discovery_unlock(file, cmd);
 +	}
  
  	return ret;
  }
-@@ -259,8 +262,11 @@ static long xe_drm_compat_ioctl(struct file *file, unsigned int cmd, unsigned lo
+@@ -253,8 +265,16 @@ static long xe_drm_compat_ioctl(struct file *file, unsigned int cmd, unsigned lo
  
  	ACQUIRE(xe_pm_runtime_ioctl, pm)(xe);
  	ret = ACQUIRE_ERR(xe_pm_runtime_ioctl, &pm);
 -	if (ret >= 0)
 +	if (ret >= 0) {
-+		xe_eudebug_discovery_lock(xe, cmd);
++		int lock = xe_eudebug_discovery_lock(file, cmd);
++
++		if (lock < 0)
++			return lock;
++
  		ret = drm_compat_ioctl(file, cmd, arg);
-+		xe_eudebug_discovery_unlock(xe, cmd);
++		if (lock)
++			xe_eudebug_discovery_unlock(file, cmd);
 +	}
  
  	return ret;
  }
 diff --git a/drivers/gpu/drm/xe/xe_device.h b/drivers/gpu/drm/xe/xe_device.h
-index a1127ab7d..8bacb3689 100644
+index 6df60edcb..8409db81e 100644
 --- a/drivers/gpu/drm/xe/xe_device.h
 +++ b/drivers/gpu/drm/xe/xe_device.h
 @@ -7,6 +7,7 @@
@@ -75,12 +109,12 @@ index a1127ab7d..8bacb3689 100644
  
  #include "xe_device_types.h"
  #include "xe_gt_types.h"
-@@ -292,4 +293,37 @@ static inline bool xe_device_is_admin_only(const struct xe_device *xe)
+@@ -293,4 +294,56 @@ void xe_device_exit(void);
  #define LNL_FLUSH_WORK(wrk__) \
  	flush_work(wrk__)
  
 +#if IS_ENABLED(CONFIG_DRM_XE_EUDEBUG)
-+static inline int xe_eudebug_needs_lock(const unsigned int cmd)
++static inline bool xe_eudebug_needs_ioctl_lock(const unsigned int cmd)
 +{
 +	const unsigned int xe_cmd = DRM_IOCTL_NR(cmd) - DRM_COMMAND_BASE;
 +
@@ -90,305 +124,249 @@ index a1127ab7d..8bacb3689 100644
 +	case DRM_XE_VM_BIND:
 +	case DRM_XE_EXEC_QUEUE_CREATE:
 +	case DRM_XE_EXEC_QUEUE_DESTROY:
-+	case DRM_XE_EUDEBUG_CONNECT:
-+		return 1;
++		return true;
 +	}
 +
-+	return 0;
++	return false;
 +}
 +
-+static inline void xe_eudebug_discovery_lock(struct xe_device *xe, unsigned int cmd)
++/*
++ * A connect waiting for the write side holds new readers off, and a client
++ * killed meanwhile must not go on to create resources once let in: exec
++ * queue creation, for one, cannot start its scheduler's rescuer thread
++ * with a fatal signal pending.
++ *
++ * Return: 1 if the lock was taken, 0 if @cmd does not need it, -EINTR on a
++ * fatal signal.
++ */
++static inline int xe_eudebug_discovery_lock(struct file *file, unsigned int cmd)
 +{
-+	if (xe_eudebug_needs_lock(cmd))
-+		down_read(&xe->eudebug.discovery_lock);
++	struct drm_file *file_priv = file->private_data;
++	struct xe_file *xef = file_priv->driver_priv;
++
++	if (!xe_eudebug_needs_ioctl_lock(cmd))
++		return 0;
++
++	if (down_read_killable(&xef->eudebug.ioctl_lock))
++		return -EINTR;
++
++	return 1;
 +}
-+static inline void xe_eudebug_discovery_unlock(struct xe_device *xe, unsigned int cmd)
++
++static inline void xe_eudebug_discovery_unlock(struct file *file, unsigned int cmd)
 +{
-+	if (xe_eudebug_needs_lock(cmd))
-+		up_read(&xe->eudebug.discovery_lock);
++	struct drm_file *file_priv = file->private_data;
++	struct xe_file *xef = file_priv->driver_priv;
++
++	up_read(&xef->eudebug.ioctl_lock);
 +}
 +#else
-+static inline void xe_eudebug_discovery_lock(struct xe_device *xe, unsigned int cmd) { }
-+static inline void xe_eudebug_discovery_unlock(struct xe_device *xe, unsigned int cmd) { }
++static inline int xe_eudebug_discovery_lock(struct file *file, unsigned int cmd) { return 0; }
++static inline void xe_eudebug_discovery_unlock(struct file *file, unsigned int cmd) { }
 +#endif /* CONFIG_DRM_XE_EUDEBUG */
 +
  #endif
 diff --git a/drivers/gpu/drm/xe/xe_device_types.h b/drivers/gpu/drm/xe/xe_device_types.h
-index cc7293ef7..aa89c4076 100644
+index 5732e5bdf..522b23a76 100644
 --- a/drivers/gpu/drm/xe/xe_device_types.h
 +++ b/drivers/gpu/drm/xe/xe_device_types.h
-@@ -651,6 +651,12 @@ struct xe_device {
- 
- 		/** @eudebug.available: is the debugging functionality available */
- 		bool available;
+@@ -705,6 +705,18 @@ struct xe_file {
+ 	struct {
+ 		/** @eudebug.debugger: the debugger connection into this xe_file */
+ 		struct xe_eudebug *debugger;
 +
-+		/** @eudebug.ordered_wq: used to discovery */
-+		struct workqueue_struct *ordered_wq;
-+
-+		/** @eudebug.discovery_lock: used for discovery to block xe ioctls */
-+		struct rw_semaphore discovery_lock;
++		/**
++		 * @eudebug.ioctl_lock: excludes the ioctls that mutate the
++		 * eudebug visible resources of this client, so that a writer
++		 * sees a stable set of vms and exec queues. Taken for read
++		 * around the whole ioctl by xe_eudebug_discovery_lock(), for
++		 * the ioctls named in xe_eudebug_needs_ioctl_lock(), and for
++		 * write by the connect ioctl, across discovery, and by file
++		 * close. Held across an entire ioctl, so it nests outside
++		 * every lock those ioctls take.
++		 */
++		struct rw_semaphore ioctl_lock;
  	} eudebug;
  #endif
- 
+ };
 diff --git a/drivers/gpu/drm/xe/xe_eudebug.c b/drivers/gpu/drm/xe/xe_eudebug.c
-index 79b25f6bb..7fb865e3f 100644
+index ad8e1c02f..e0ef34588 100644
 --- a/drivers/gpu/drm/xe/xe_eudebug.c
 +++ b/drivers/gpu/drm/xe/xe_eudebug.c
-@@ -311,6 +311,8 @@ static bool xe_eudebug_detach(struct xe_device *xe,
- 	}
- 	spin_unlock(&d->connection.lock);
+@@ -46,6 +46,14 @@
+  * :ref:`File Descriptor Acquisition Methods <fd_acquisition_methods>` for
+  * details on how to obtain the target's fd.
+  *
++ * All existing resources that the target Xe DRM client already has are
++ * sent as events, as if they had been created right after the
++ * connection. This is referred to as discovery. The events are queued
++ * before the connect ioctl returns, so every eudebug ioctl can be used
++ * on the connection right away. To have a stable set of resources, the
++ * connect waits for the target's resource ioctls in flight to finish,
++ * and holds off new ones until discovery is done.
++ *
+  */
  
-+	flush_work(&d->discovery_work);
-+
- 	if (!detached)
- 		return false;
- 
-@@ -421,7 +423,7 @@ static struct task_struct *find_task_get(struct xe_file *xef)
+ /**
+@@ -392,7 +400,7 @@ bool xe_eudebug_is_enabled(struct xe_device *xe)
  }
  
  static struct xe_eudebug *
 -xe_eudebug_get(struct xe_file *xef)
-+_xe_eudebug_get(struct xe_file *xef)
++__xe_eudebug_get(struct xe_file *xef)
  {
- 	struct task_struct *task;
+ 	struct xe_device *xe = xef->xe;
  	struct xe_eudebug *d;
-@@ -445,6 +447,24 @@ xe_eudebug_get(struct xe_file *xef)
+@@ -411,6 +419,19 @@ xe_eudebug_get(struct xe_file *xef)
  	return d;
  }
  
++/*
++ * The connect ioctl publishes the debugger and runs discovery under the
++ * target's ioctl_lock held for write, so a caller holding it for read
++ * only ever sees a debugger that discovery is done with.
++ */
 +static struct xe_eudebug *
 +xe_eudebug_get(struct xe_file *xef)
 +{
-+	struct xe_eudebug *d;
++	lockdep_assert_held(&xef->eudebug.ioctl_lock);
 +
-+	lockdep_assert_held(&xef->xe->eudebug.discovery_lock);
-+
-+	d = _xe_eudebug_get(xef);
-+	if (d) {
-+		if (!completion_done(&d->discovery)) {
-+			xe_eudebug_put(d);
-+			d = NULL;
-+		}
-+	}
-+
-+	return d;
++	return __xe_eudebug_get(xef);
 +}
 +
  static int xe_eudebug_queue_event(struct xe_eudebug *d,
- 				  struct xe_eudebug_event *event)
+ 				  struct drm_xe_eudebug_event *event)
  {
-@@ -833,6 +853,10 @@ static long xe_eudebug_ioctl(struct file *file,
- 	struct xe_eudebug * const d = file->private_data;
- 	long ret;
- 
-+	if (cmd != DRM_XE_EUDEBUG_IOCTL_READ_EVENT &&
-+	    !completion_done(&d->discovery))
-+		return -EBUSY;
-+
- 	switch (cmd) {
- 	case DRM_XE_EUDEBUG_IOCTL_READ_EVENT:
- 		ret = xe_eudebug_read_event(d, arg,
-@@ -854,6 +878,8 @@ static const struct file_operations fops = {
- 	.unlocked_ioctl	= xe_eudebug_ioctl,
- };
- 
-+static void discovery_work_fn(struct work_struct *work);
-+
- static int
- xe_eudebug_connect(struct xe_device *xe,
- 		   struct drm_xe_eudebug_connect *param)
-@@ -888,9 +914,11 @@ xe_eudebug_connect(struct xe_device *xe,
- 	spin_lock_init(&d->connection.lock);
- 	init_waitqueue_head(&d->events.write_done);
- 	init_waitqueue_head(&d->events.read_done);
-+	init_completion(&d->discovery);
- 
- 	spin_lock_init(&d->events.lock);
- 	INIT_KFIFO(d->events.fifo);
-+	INIT_WORK(&d->discovery_work, discovery_work_fn);
- 
- 	d->res = xe_eudebug_resources_alloc();
- 	if (IS_ERR(d->res)) {
-@@ -908,6 +936,9 @@ xe_eudebug_connect(struct xe_device *xe,
- 		goto err_detach;
- 	}
- 
-+	kref_get(&d->ref);
-+	queue_work(xe->eudebug.ordered_wq, &d->discovery_work);
-+
- 	eu_dbg(d, "connected session %lld", d->session);
- 
- 	return fd;
-@@ -942,13 +973,18 @@ void xe_eudebug_init(struct xe_device *xe)
- 
- 	spin_lock_init(&xe->clients.lock);
- 	INIT_LIST_HEAD(&xe->clients.list);
-+	init_rwsem(&xe->eudebug.discovery_lock);
- 
--	xe->eudebug.available = true;
-+	xe->eudebug.ordered_wq = alloc_ordered_workqueue("xe-eudebug-ordered-wq", 0);
-+	xe->eudebug.available = !!xe->eudebug.ordered_wq;
+@@ -778,6 +799,48 @@ void xe_eudebug_vm_destroy(struct xe_file *xef, struct xe_vm *vm)
+ 	xe_eudebug_put(d);
  }
  
- void xe_eudebug_fini(struct xe_device *xe)
- {
- 	xe_assert(xe, list_empty_careful(&xe->eudebug.list));
-+
-+	if (xe->eudebug.ordered_wq)
-+		destroy_workqueue(xe->eudebug.ordered_wq);
- }
- 
- static int send_open_event(struct xe_eudebug *d, u32 flags, const u64 handle,
-@@ -1014,21 +1050,25 @@ void xe_eudebug_file_open(struct xe_file *xef)
- 	struct xe_eudebug *d;
- 
- 	INIT_LIST_HEAD(&xef->eudebug.client_link);
-+
-+	down_read(&xef->xe->eudebug.discovery_lock);
-+
- 	spin_lock(&xef->xe->clients.lock);
- 	list_add_tail(&xef->eudebug.client_link, &xef->xe->clients.list);
- 	spin_unlock(&xef->xe->clients.lock);
- 
- 	d = xe_eudebug_get(xef);
--	if (!d)
--		return;
-+	if (d)
-+		xe_eudebug_event_put(d, client_create_event(d, xef));
- 
--	xe_eudebug_event_put(d, client_create_event(d, xef));
-+	up_read(&xef->xe->eudebug.discovery_lock);
- }
- 
- void xe_eudebug_file_close(struct xe_file *xef)
- {
- 	struct xe_eudebug *d;
- 
-+	down_read(&xef->xe->eudebug.discovery_lock);
- 	d = xe_eudebug_get(xef);
- 	if (d)
- 		xe_eudebug_event_put(d, client_destroy_event(d, xef));
-@@ -1036,6 +1076,8 @@ void xe_eudebug_file_close(struct xe_file *xef)
- 	spin_lock(&xef->xe->clients.lock);
- 	list_del_init(&xef->eudebug.client_link);
- 	spin_unlock(&xef->xe->clients.lock);
-+
-+	up_read(&xef->xe->eudebug.discovery_lock);
- }
- 
- static int send_vm_event(struct xe_eudebug *d, u32 flags,
-@@ -1136,3 +1178,86 @@ void xe_eudebug_vm_destroy(struct xe_file *xef, struct xe_vm *vm)
- 
- 	xe_eudebug_event_put(d, vm_destroy_event(d, xef, vm));
- }
-+
++/*
++ * All the relevant ioctls that manipulate the xe_file resources eudebug
++ * cares about are gated behind down_read(&xef->eudebug.ioctl_lock). The
++ * caller holds it for write, which excludes all those ioctls and lets us
++ * peek into the resource lists without taking their individual locks.
++ */
 +static int discover_client(struct xe_eudebug *d, struct xe_file *xef)
 +{
 +	struct xe_vm *vm;
 +	unsigned long i;
-+	int err;
++	unsigned int vm_count = 0;
++	int err = 0;
 +
-+	err = client_create_event(d, xef);
-+	if (err)
-+		return err;
++	lockdep_assert_held_write(&xef->eudebug.ioctl_lock);
 +
++	eu_dbg(d, "Discovery start for %llu", d->session);
++
++	/* vm lifetime guaranteed by the ioctl_lock */
 +	xa_for_each(&xef->vm.xa, i, vm) {
-+		err = vm_create_event(d, xef, vm);
++		/* Only fault mode vms are announced, see xe_eudebug_vm_create() */
++		if (!xe_vm_in_fault_mode(vm))
++			continue;
++
++		err = vm_create_event(d, vm);
 +		if (err)
-+			break;
++			goto out;
++		vm_count++;
 +	}
++
++out:
++	if (vm_count)
++		eu_dbg(d, "Discovery found %u vms",
++		       vm_count);
++
++	eu_dbg(d, "Discovery end for %llu: %d", d->session, err);
++
++	if (err < 0)
++		xe_eudebug_disconnect(d, err);
 +
 +	return err;
 +}
 +
-+static bool xe_eudebug_task_match(struct xe_eudebug *d, struct xe_file *xef)
-+{
-+	struct task_struct *task;
-+	bool match;
+ static int add_debugger(struct xe_device *xe, struct xe_eudebug *d,
+ 			struct drm_file *target)
+ {
+@@ -835,6 +898,22 @@ xe_eudebug_attach(struct xe_device *xe, struct drm_file *parent_file,
+ 	if (XE_IOCTL_DBG(xe, xe != target_xef->xe))
+ 		return -EINVAL;
+ 
++	/*
++	 * Keep the target's resource ioctls out from before the debugger is
++	 * published until discovery has queued what already exists, so that
++	 * each resource is reported exactly once: either here, or by the
++	 * ioctl that creates it. Discovery relies on this to walk the
++	 * resource lists unlocked, see discover_client(). The file reference
++	 * keeps target_xef alive until we are done with it.
++	 *
++	 * This waits for the gated ioctls already in flight, which can stall
++	 * in their user copies. Killable, so that the debugger can give up.
++	 */
++	ACQUIRE(rwsem_write_kill, ioctl_lock)(&target_xef->eudebug.ioctl_lock);
++	ret = ACQUIRE_ERR(rwsem_write_kill, &ioctl_lock);
++	if (ret)
++		return ret;
 +
-+	task = find_task_get(xef);
-+	if (!task)
-+		return false;
+ 	ret = add_debugger(xe, d, drm_file);
+ 	if (XE_IOCTL_DBG(xe, ret))
+ 		return ret;
+@@ -842,7 +921,8 @@ xe_eudebug_attach(struct xe_device *xe, struct drm_file *parent_file,
+ 	eu_dbg(d, "session %llu attached to %s", d->session,
+ 	       parent_file == drm_file ? "self" : "remote");
+ 
+-	return 0;
++	/* On failure, discovery has disconnected us already */
++	return discover_client(d, target_xef);
+ }
+ 
+ static int xe_eudebug_release(struct inode *inode, struct file *file)
+@@ -1195,11 +1275,15 @@ void xe_eudebug_file_close(struct xe_file *xef)
+ {
+ 	struct xe_eudebug *d;
+ 
+-	d = xe_eudebug_get(xef);
++	down_write(&xef->eudebug.ioctl_lock);
 +
-+	match = same_thread_group(d->target_task, task);
++	d = __xe_eudebug_get(xef);
+ 	if (d) {
+ 		xe_eudebug_detach(d, 0);
+ 		xe_eudebug_put(d);
+ 	}
 +
-+	put_task_struct(task);
-+
-+	return match;
-+}
-+
-+static void discover_clients(struct xe_device *xe, struct xe_eudebug *d)
-+{
-+	struct xe_file *xef;
-+	int err;
-+
-+	list_for_each_entry(xef, &xe->clients.list, eudebug.client_link) {
-+		if (xe_eudebug_detached(d))
-+			break;
-+
-+		if (xe_eudebug_task_match(d, xef))
-+			err = discover_client(d, xef);
-+		else
-+			err = 0;
-+
-+		if (err) {
-+			eu_dbg(d, "discover client %p: %d\n", xef, err);
-+			break;
-+		}
-+	}
-+}
-+
-+static void discovery_work_fn(struct work_struct *work)
-+{
-+	struct xe_eudebug *d = container_of(work, typeof(*d),
-+					    discovery_work);
-+	struct xe_device *xe = d->xe;
-+
-+	if (xe_eudebug_detached(d)) {
-+		complete_all(&d->discovery);
-+		xe_eudebug_put(d);
-+		return;
-+	}
-+
-+	down_write(&xe->eudebug.discovery_lock);
-+
-+	eu_dbg(d, "Discovery start for %lld\n", d->session);
-+
-+	discover_clients(xe, d);
-+
-+	eu_dbg(d, "Discovery end for %lld\n", d->session);
-+
-+	complete_all(&d->discovery);
-+
-+	up_write(&xe->eudebug.discovery_lock);
-+
-+	xe_eudebug_put(d);
-+}
-diff --git a/drivers/gpu/drm/xe/xe_eudebug_types.h b/drivers/gpu/drm/xe/xe_eudebug_types.h
-index 37c81c939..6f5034780 100644
---- a/drivers/gpu/drm/xe/xe_eudebug_types.h
-+++ b/drivers/gpu/drm/xe/xe_eudebug_types.h
-@@ -21,6 +21,7 @@
++	up_write(&xef->eudebug.ioctl_lock);
+ }
+ 
+ static int xe_eudebug_enable(struct xe_device *xe, bool enable)
+diff --git a/drivers/gpu/drm/xe/xe_eudebug.h b/drivers/gpu/drm/xe/xe_eudebug.h
+index 91e604c39..413a45129 100644
+--- a/drivers/gpu/drm/xe/xe_eudebug.h
++++ b/drivers/gpu/drm/xe/xe_eudebug.h
+@@ -14,6 +14,7 @@ struct drm_file;
  struct xe_device;
- struct task_struct;
- struct xe_eudebug_event;
-+struct workqueue_struct;
+ struct xe_file;
+ struct xe_vm;
++struct xe_eudebug;
  
- #define CONFIG_DRM_XE_DEBUGGER_EVENT_QUEUE_SIZE 64
+ #if IS_ENABLED(CONFIG_DRM_XE_EUDEBUG)
  
-@@ -99,6 +100,12 @@ struct xe_eudebug {
- 	/** @session: session number for this connection (for logs) */
- 	u64 session;
- 
-+	/** @discovery: completion to wait for discovery */
-+	struct completion discovery;
-+
-+	/** @discovery_work: worker to discover resources for target_task */
-+	struct work_struct discovery_work;
-+
- 	/** @events: kfifo queue of to-be-delivered events */
- 	struct {
- 		/** @events.lock: guards access to fifo */
+diff --git a/include/uapi/drm/xe_drm.h b/include/uapi/drm/xe_drm.h
+index 942a7fe81..e84b11324 100644
+--- a/include/uapi/drm/xe_drm.h
++++ b/include/uapi/drm/xe_drm.h
+@@ -2641,6 +2641,14 @@ enum drm_xe_ras_error_component {
+  * struct drm_xe_eudebug_connect - Input of &DRM_IOCTL_XE_EUDEBUG_CONNECT
+  *
+  * This structure is used to connect to an eudebug interface of target drm file.
++ *
++ * On connect, the resources the target already has are first relayed to
++ * the debugger as events. This is called discovery. The events are
++ * queued before the ioctl returns. If they do not fit the event queue,
++ * the ioctl fails with -ENOSPC.
++ *
++ * The ioctl waits for the target's resource ioctls in flight to finish,
++ * and fails with -EINTR if a fatal signal arrives meanwhile.
+  */
+ struct drm_xe_eudebug_connect {
+ 	/** @extensions: Pointer to the first extension struct, if any */
 -- 
 2.43.0
 

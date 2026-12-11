@@ -1,7 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Raag Jadav <raag.jadav@intel.com>
 Date: Thu, 19 Nov 2026 15:52:17 +0530
-Subject: [PATCH] [TEMP] drm/xe/drm_ras: Protect against unplugged or wedged device
+Subject: [PATCH] drm/xe/drm_ras: Protect against unplugged or wedged device
+
 Xe driver exposes drm_ras counters to userspace through netlink interface,
 which the user can access during the device lifetime. But this should not
 be done in case of unplugged or wedged device. Protect against such cases.
@@ -9,14 +10,18 @@ be done in case of unplugged or wedged device. Protect against such cases.
 Fixes: b40db12b542f ("drm/xe/xe_drm_ras: Add support for XE DRM RAS")
 Signed-off-by: Raag Jadav <raag.jadav@intel.com>
 Reviewed-by: Stuart Summers <stuart.summers@intel.com>
-(cherry-picked from https://patchwork.freedesktop.org/series/178946/#rev3)
-Signed-off-by: Pravalika Gurram <pravalika.gurram@intel.com>
+Reviewed-by: Riana Tauro <riana.tauro@intel.com>
+Link: https://patch.msgid.link/20261119102344.2053821-2-raag.jadav@intel.com
+Signed-off-by: Riana Tauro <riana.tauro@intel.com>
+(cherry-picked from 7c830292deb224dd23bee2792834b658bad06a63 drm-tip)
+Signed-off-by: Akanksha Hotta <akanksha.hotta@intel.com>
+
 ---
  drivers/gpu/drm/xe/xe_drm_ras.c | 93 ++++++++++++++++++++++++---------
  1 file changed, 69 insertions(+), 24 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/xe_drm_ras.c b/drivers/gpu/drm/xe/xe_drm_ras.c
-index 7554803aa..3ca6c8234 100644
+index 7554803aae11..3ca6c82345dd 100644
 --- a/drivers/gpu/drm/xe/xe_drm_ras.c
 +++ b/drivers/gpu/drm/xe/xe_drm_ras.c
 @@ -5,6 +5,7 @@

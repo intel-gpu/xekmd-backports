@@ -1,0 +1,108 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mallesh Koujalagi <mallesh.koujalagi@intel.com>
+Date: Wed, 9 Dec 2026 15:33:02 +0530
+Subject: [PATCH] drm/xe/ras: Skip reports for repeated DB-ECC errors
+
+Repeated DB-ECC errors can be reported for pages that have already been
+hard-offlined. These reports are not actionable but still generate
+logs, CPER records, and DRM-RAS events.
+
+Suppress reporting when the repeated error is handled successfully.
+Continue to report failures so they remain visible.
+
+Cc: Rodrigo Vivi <rodrigo.vivi@intel.com>
+Cc: Riana Tauro <riana.tauro@intel.com>
+Cc: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Cc: Tejas Upadhyay <tejas.upadhyay@intel.com>
+Suggested-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+Signed-off-by: Mallesh Koujalagi <mallesh.koujalagi@intel.com>
+Reviewed-by: Riana Tauro <riana.tauro@intel.com>
+Link: https://patch.msgid.link/20261209100259.2440988-6-mallesh.koujalagi@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+(cherry-picked from 7f95ee3475af00d483be128a238e737e251dc446 linux-next)
+Signed-off-by: Akanksha Hotta <akanksha.hotta@intel.com>
+
+---
+ drivers/gpu/drm/xe/xe_ras.c | 36 ++++++++++++++++++++++++++++------------
+ 1 file changed, 26 insertions(+), 10 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_ras.c b/drivers/gpu/drm/xe/xe_ras.c
+index 148353db5655..4c0ac21a114a 100644
+--- a/drivers/gpu/drm/xe/xe_ras.c
++++ b/drivers/gpu/drm/xe/xe_ras.c
+@@ -373,11 +373,11 @@ static int handle_page_offline(struct xe_device *xe, u64 page_address,
+ 	case -EEXIST:
+-		if (xa_load(&state->offlined_pages, page_address >> XE_PTE_SHIFT))
++		if (xa_load(&state->offlined_pages, page_address >> XE_PTE_SHIFT)) {
+ 			action = XE_RAS_PAGE_ACTION_REMOVE;
+-		else
++		} else {
+ 			action = XE_RAS_PAGE_ACTION_OFFLINE;
+-
+-		xe_log_err(xe, DEVICE_MEMORY, ret,
+-			   "Double-bit ECC error detected at physical address 0x%llx, page soft-offlined\n",
+-			   page_address);
++			xe_log_err(xe, DEVICE_MEMORY, ret,
++				   "Double-bit ECC error detected at physical address 0x%llx, page soft-offlined\n",
++				   page_address);
++		}
+ 		break;
+ 	case -ENOMEM:
+@@ -571,3 +571,14 @@ static inline bool is_local_sw_error(u8 uncorr_type, u8 fault_code)
+ 
++static bool is_page_hard_offlined(struct xe_device *xe, const struct xe_ras_error_array *arr)
++{
++	const struct xe_ras_memory_error *info = (const void *)arr->details;
++
++	return arr->counter.common.component == XE_RAS_COMP_DEVICE_MEMORY &&
++	       info->category == XE_RAS_MEMORY_DB_ECC &&
++	       IS_ALIGNED(info->sw_address, XE_PAGE_SIZE) &&
++	       !xe_ras_get_disable_vram_page_offline(xe) &&
++	       xa_load(&xe->ras.state.offlined_pages, info->sw_address >> XE_PTE_SHIFT);
++}
++
+ static inline bool is_local_sw_error(u8 uncorr_type, u8 fault_code)
+ {
+@@ -669,3 +680,4 @@ static u8 handle_device_memory_errors(struct xe_device *xe, struct xe_ras_error_array *arr)
+ 	struct xe_ras_memory_error *info = (void *)arr->details;
+ 	u8 cper_sev = ras_sev_to_cper_sev(arr->counter.common.severity);
++	bool page_was_hard_offlined;
+ 	int ret;
+@@ -703,1 +715,2 @@ static u8 handle_device_memory_errors(struct xe_device *xe, struct xe_ras_error_array *arr)
++		page_was_hard_offlined = is_page_hard_offlined(xe, arr);
+ 		ret = handle_page_offline(xe, info->sw_address, true);
+@@ -704,4 +717,5 @@ static u8 handle_device_memory_errors(struct xe_device *xe, struct xe_ras_error_array *arr)
+-		xe_log_comp(xe, ret ? cper_sev : CPER_SEV_INFORMATIONAL,
++		if (!page_was_hard_offlined || ret)
++			xe_log_comp(xe, ret ? cper_sev : CPER_SEV_INFORMATIONAL,
+ 			    DEVICE_MEMORY, &arr->counter, sizeof(arr->counter),
+ 			    "Double-bit ECC error detected at sw address 0x%llx\n",
+ 			    info->sw_address);
+@@ -898,18 +912,21 @@ enum xe_ras_recovery_action xe_ras_process_errors(struct xe_device *xe)
+ 		for (int i = 0; i < response.num_errors && i < XE_RAS_NUM_ERROR_ARR; i++) {
+ 			struct xe_ras_error_array *arr = &response.arr[i];
+ 			enum xe_ras_recovery_action action;
+ 			u8 component, severity;
++			bool page_was_hard_offlined;
+ 
+ 			component = arr->counter.common.component;
+ 			severity = arr->counter.common.severity;
++			page_was_hard_offlined = is_page_hard_offlined(xe, arr);
+ 
+ 			if (!ras_counter_is_valid(xe, &arr->counter))
+ 				continue;
+ 
+-			xe_info(xe, "[RAS]: %s %s detected\n", comp_to_str(component),
+-				sev_to_str(severity));
++			if (!page_was_hard_offlined)
++				xe_info(xe, "[RAS]: %s %s detected\n", comp_to_str(component),
++					sev_to_str(severity));
+ 
+ 			/* Send event once per component */
+-			if (!(sent & BIT(component))) {
++			if (!page_was_hard_offlined && !(sent & BIT(component))) {
+ 				sent |= BIT(component);
+ 				ras_send_error_event(xe, severity, component);
+
+-- 
+2.43.0

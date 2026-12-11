@@ -26,15 +26,15 @@ Reviewed-by: Maciej Patelczyk <maciej.patelczyk@intel.com>
 Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
 ---
  drivers/gpu/drm/xe/xe_eudebug.c          |  4 +--
- drivers/gpu/drm/xe/xe_exec_queue.c       | 45 ++++++++++++++++++++++--
+ drivers/gpu/drm/xe/xe_exec_queue.c       | 43 +++++++++++++++++++++++-
  drivers/gpu/drm/xe/xe_exec_queue.h       |  2 ++
  drivers/gpu/drm/xe/xe_exec_queue_types.h |  7 ++++
  drivers/gpu/drm/xe/xe_lrc.c              | 10 ++++++
  include/uapi/drm/xe_drm.h                |  2 ++
- 6 files changed, 66 insertions(+), 4 deletions(-)
+ 6 files changed, 65 insertions(+), 3 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/xe_eudebug.c b/drivers/gpu/drm/xe/xe_eudebug.c
-index fcb1e0f19..6c3aae821 100644
+index fcb1e0f1920e..6c3aae821e34 100644
 --- a/drivers/gpu/drm/xe/xe_eudebug.c
 +++ b/drivers/gpu/drm/xe/xe_eudebug.c
 @@ -1282,7 +1282,7 @@ static int exec_queue_create_event(struct xe_eudebug *d,
@@ -56,30 +56,20 @@ index fcb1e0f19..6c3aae821 100644
  
  	h_c = find_handle(d->res, XE_EUDEBUG_RES_TYPE_CLIENT, xef);
 diff --git a/drivers/gpu/drm/xe/xe_exec_queue.c b/drivers/gpu/drm/xe/xe_exec_queue.c
-index d5cf98577..3c32b324c 100644
+index 756c801c7246..d1ace5cf6eb7 100644
 --- a/drivers/gpu/drm/xe/xe_exec_queue.c
 +++ b/drivers/gpu/drm/xe/xe_exec_queue.c
-@@ -391,8 +391,8 @@ static void __xe_exec_queue_fini(struct xe_exec_queue *q)
- 
- static int __xe_exec_queue_init(struct xe_exec_queue *q, u32 exec_queue_flags)
- {
--	int i, err;
- 	u32 flags = 0;
-+	int i, err;
- 
- 	/*
- 	 * PXP workloads executing on RCS or CCS must run in isolation (i.e. no
-@@ -414,6 +414,9 @@ static int __xe_exec_queue_init(struct xe_exec_queue *q, u32 exec_queue_flags)
+@@ -414,6 +414,9 @@ static u32 xe_lrc_init_flags(struct xe_exec_queue *q, u32 exec_queue_flags)
  	if (q->flags & EXEC_QUEUE_FLAG_DISABLE_STATE_CACHE_PERF_FIX)
  		flags |= XE_LRC_DISABLE_STATE_CACHE_PERF_FIX;
  
 +	if (q->eudebug_flags & EXEC_QUEUE_EUDEBUG_FLAG_ENABLE)
 +		flags |= XE_LRC_CREATE_RUNALONE;
 +
- 	err = q->ops->init(q);
- 	if (err)
- 		return err;
-@@ -1055,6 +1058,42 @@ static int exec_queue_set_state_cache_perf_fix(struct xe_device *xe, struct xe_e
+ 	return flags;
+ }
+ 
+@@ -1094,6 +1097,42 @@ static int exec_queue_set_state_cache_perf_fix(struct xe_device *xe, struct xe_e
  	return 0;
  }
  
@@ -122,7 +112,7 @@ index d5cf98577..3c32b324c 100644
  typedef int (*xe_exec_queue_set_property_fn)(struct xe_device *xe,
  					     struct xe_exec_queue *q,
  					     u64 value);
-@@ -1069,6 +1108,7 @@ static const xe_exec_queue_set_property_fn exec_queue_set_property_funcs[] = {
+@@ -1108,6 +1147,7 @@ static const xe_exec_queue_set_property_fn exec_queue_set_property_funcs[] = {
  							exec_queue_set_multi_queue_priority,
  	[DRM_XE_EXEC_QUEUE_SET_DISABLE_STATE_CACHE_PERF_FIX] =
  							exec_queue_set_state_cache_perf_fix,
@@ -130,7 +120,7 @@ index d5cf98577..3c32b324c 100644
  };
  
  /**
-@@ -1176,7 +1216,8 @@ static int exec_queue_user_ext_set_property(struct xe_device *xe,
+@@ -1215,7 +1255,8 @@ static int exec_queue_user_ext_set_property(struct xe_device *xe,
  			 ext.property != DRM_XE_EXEC_QUEUE_SET_HANG_REPLAY_STATE &&
  			 ext.property != DRM_XE_EXEC_QUEUE_SET_PROPERTY_MULTI_GROUP &&
  			 ext.property != DRM_XE_EXEC_QUEUE_SET_PROPERTY_MULTI_QUEUE_PRIORITY &&
@@ -141,7 +131,7 @@ index d5cf98577..3c32b324c 100644
  
  	idx = array_index_nospec(ext.property, ARRAY_SIZE(exec_queue_set_property_funcs));
 diff --git a/drivers/gpu/drm/xe/xe_exec_queue.h b/drivers/gpu/drm/xe/xe_exec_queue.h
-index 55f5f4cbb..a8e1bdaa3 100644
+index 236fa44c2a72..e0b67f54223c 100644
 --- a/drivers/gpu/drm/xe/xe_exec_queue.h
 +++ b/drivers/gpu/drm/xe/xe_exec_queue.h
 @@ -163,4 +163,6 @@ int xe_exec_queue_contexts_hwsp_rebase(struct xe_exec_queue *q, void *scratch);
@@ -152,10 +142,10 @@ index 55f5f4cbb..a8e1bdaa3 100644
 +
  #endif
 diff --git a/drivers/gpu/drm/xe/xe_exec_queue_types.h b/drivers/gpu/drm/xe/xe_exec_queue_types.h
-index 972fd77eb..14de1b828 100644
+index 77bfe1fafb14..05cc5383efeb 100644
 --- a/drivers/gpu/drm/xe/xe_exec_queue_types.h
 +++ b/drivers/gpu/drm/xe/xe_exec_queue_types.h
-@@ -150,6 +150,13 @@ struct xe_exec_queue {
+@@ -157,6 +157,13 @@ struct xe_exec_queue {
  	/** @ban_reason: Bitmask of ban reasons (DRM_XE_EXEC_QUEUE_BAN_REASON_*) */
  	atomic_t ban_reason;
  
@@ -170,10 +160,10 @@ index 972fd77eb..14de1b828 100644
  		/** @multi_gt_list: list head for VM bind engines if multi-GT */
  		struct list_head multi_gt_list;
 diff --git a/drivers/gpu/drm/xe/xe_lrc.c b/drivers/gpu/drm/xe/xe_lrc.c
-index 5396eb370..e72b76945 100644
+index f724b19a2c65..25d4bd4e3005 100644
 --- a/drivers/gpu/drm/xe/xe_lrc.c
 +++ b/drivers/gpu/drm/xe/xe_lrc.c
-@@ -1737,6 +1737,16 @@ static int xe_lrc_init(struct xe_lrc *lrc, struct xe_hw_engine *hwe, struct xe_v
+@@ -1769,6 +1769,16 @@ static int xe_lrc_init(struct xe_lrc *lrc, struct xe_hw_engine *hwe, struct xe_v
  	if (vm && vm->xef)
  		xe_drm_client_add_bo(vm->xef->client, lrc->bo);
  
@@ -191,7 +181,7 @@ index 5396eb370..e72b76945 100644
  
  err_lrc_finish:
 diff --git a/include/uapi/drm/xe_drm.h b/include/uapi/drm/xe_drm.h
-index 13a104261..9d5be46e8 100644
+index 13a104261b44..9d5be46e8b68 100644
 --- a/include/uapi/drm/xe_drm.h
 +++ b/include/uapi/drm/xe_drm.h
 @@ -1442,6 +1442,8 @@ struct drm_xe_exec_queue_create {

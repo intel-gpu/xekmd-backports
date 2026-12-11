@@ -1,0 +1,163 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Raag Jadav <raag.jadav@intel.com>
+Date: Thu, 12 Nov 2026 19:30:00 +0530
+Subject: [PATCH] drm/xe/guc_submit: Introduce guc_exec_queue_reinit_kernel()
+
+In preparation of usecases which require re-initializing GuC submission
+after PCIe FLR, introduce guc_exec_queue_reinit_kernel() helper. This will
+restore kernel queues which might have been killed before PCIe FLR.
+
+Signed-off-by: Raag Jadav <raag.jadav@intel.com>
+Tested-by: Lukasz Laguna <lukasz.laguna@intel.com>
+Reviewed-by: Daniele Ceraolo Spurio <daniele.ceraolospurio@intel.com>
+Link: https://patch.msgid.link/20261112140126.1861005-3-raag.jadav@intel.com
+Signed-off-by: Riana Tauro <riana.tauro@intel.com>
+(cherry-picked from commit d63ef30344b2778aec16b9a0e5ceedffebfe3761 linux-next)
+Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
+---
+ drivers/gpu/drm/xe/xe_exec_queue_types.h    |  2 ++
+ drivers/gpu/drm/xe/xe_execlist.c            |  6 ++++++
+ drivers/gpu/drm/xe/xe_gpu_scheduler.c       | 17 +++++++++++++++++
+ drivers/gpu/drm/xe/xe_gpu_scheduler.h       |  1 +
+ drivers/gpu/drm/xe/xe_gpu_scheduler_types.h |  5 +++++
+ drivers/gpu/drm/xe/xe_guc_submit.c          |  9 +++++++++
+ 6 files changed, 40 insertions(+)
+
+diff --git a/drivers/gpu/drm/xe/xe_exec_queue_types.h b/drivers/gpu/drm/xe/xe_exec_queue_types.h
+index 836f88fc0faa..77bfe1fafb14 100644
+--- a/drivers/gpu/drm/xe/xe_exec_queue_types.h
++++ b/drivers/gpu/drm/xe/xe_exec_queue_types.h
+@@ -300,6 +300,8 @@ struct xe_exec_queue {
+ struct xe_exec_queue_ops {
+ 	/** @init: Initialize exec queue for submission backend */
+ 	int (*init)(struct xe_exec_queue *q);
++	/** @reinit_kernel: Re-initialize kernel queue for submission backend */
++	void (*reinit_kernel)(struct xe_exec_queue *q);
+ 	/** @kill: Kill inflight submissions for backend */
+ 	void (*kill)(struct xe_exec_queue *q);
+ 	/** @fini: Undoes the init() for submission backend */
+diff --git a/drivers/gpu/drm/xe/xe_execlist.c b/drivers/gpu/drm/xe/xe_execlist.c
+index a6984999962d..47ed4c0e2bfe 100644
+--- a/drivers/gpu/drm/xe/xe_execlist.c
++++ b/drivers/gpu/drm/xe/xe_execlist.c
+@@ -407,6 +407,11 @@ static void execlist_exec_queue_destroy_async(struct work_struct *w)
+ 	drm_dev_put(&xe->drm);
+ }
+ 
++static void execlist_exec_queue_reinit_kernel(struct xe_exec_queue *q)
++{
++	/* NIY */
++}
++
+ static void execlist_exec_queue_kill(struct xe_exec_queue *q)
+ {
+ 	/* NIY */
+@@ -465,6 +470,7 @@ static u64 execlist_exec_queue_reset_status(struct xe_exec_queue *q)
+ 
+ static const struct xe_exec_queue_ops execlist_exec_queue_ops = {
+ 	.init = execlist_exec_queue_init,
++	.reinit_kernel = execlist_exec_queue_reinit_kernel,
+ 	.kill = execlist_exec_queue_kill,
+ 	.fini = execlist_exec_queue_fini,
+ 	.destroy = execlist_exec_queue_destroy,
+diff --git a/drivers/gpu/drm/xe/xe_gpu_scheduler.c b/drivers/gpu/drm/xe/xe_gpu_scheduler.c
+index 9c8004d5dd91..0ef77cdec51d 100644
+--- a/drivers/gpu/drm/xe/xe_gpu_scheduler.c
++++ b/drivers/gpu/drm/xe/xe_gpu_scheduler.c
+@@ -3,7 +3,10 @@
+  * Copyright © 2023 Intel Corporation
+  */
+ 
++#include "xe_assert.h"
++#include "xe_exec_queue_types.h"
+ #include "xe_gpu_scheduler.h"
++#include "xe_guc_exec_queue_types.h"
+ 
+ static void xe_sched_process_msg_queue(struct xe_gpu_scheduler *sched)
+ {
+@@ -77,6 +80,7 @@ int xe_sched_init(struct xe_gpu_scheduler *sched,
+ 	};
+ 
+ 	sched->ops = xe_ops;
++	sched->timeout = timeout;
+ 	spin_lock_init(&sched->msg_lock);
+ 	INIT_LIST_HEAD(&sched->msgs);
+ 	INIT_WORK(&sched->work_process_msg, xe_sched_process_msg_work);
+@@ -84,6 +88,19 @@ int xe_sched_init(struct xe_gpu_scheduler *sched,
+ 	return drm_sched_init(&sched->base, &args);
+ }
+ 
++void xe_sched_reinit(struct xe_gpu_scheduler *sched)
++{
++	struct xe_guc_exec_queue *ge = container_of(sched, struct xe_guc_exec_queue, sched);
++
++	xe_gt_assert(ge->q->gt, drm_sched_is_stopped(&sched->base));
++
++	/*
++	 * TODO: Implement drm_sched_reinit() instead of requiring the
++	 * driver to restore individual fields.
++	 */
++	sched->base.timeout = sched->timeout;
++}
++
+ void xe_sched_fini(struct xe_gpu_scheduler *sched)
+ {
+ 	xe_sched_submission_stop(sched);
+diff --git a/drivers/gpu/drm/xe/xe_gpu_scheduler.h b/drivers/gpu/drm/xe/xe_gpu_scheduler.h
+index 664c2db56af3..22e24b4b7171 100644
+--- a/drivers/gpu/drm/xe/xe_gpu_scheduler.h
++++ b/drivers/gpu/drm/xe/xe_gpu_scheduler.h
+@@ -17,6 +17,7 @@ int xe_sched_init(struct xe_gpu_scheduler *sched,
+ 		  long timeout, struct workqueue_struct *timeout_wq,
+ 		  atomic_t *score, const char *name,
+ 		  struct device *dev);
++void xe_sched_reinit(struct xe_gpu_scheduler *sched);
+ void xe_sched_fini(struct xe_gpu_scheduler *sched);
+ 
+ void xe_sched_submission_start(struct xe_gpu_scheduler *sched);
+diff --git a/drivers/gpu/drm/xe/xe_gpu_scheduler_types.h b/drivers/gpu/drm/xe/xe_gpu_scheduler_types.h
+index 78ef2e8ded4f..f40764aa78e0 100644
+--- a/drivers/gpu/drm/xe/xe_gpu_scheduler_types.h
++++ b/drivers/gpu/drm/xe/xe_gpu_scheduler_types.h
+@@ -54,6 +54,11 @@ struct xe_gpu_scheduler {
+ 	spinlock_t				msg_lock;
+ 	/** @work_process_msg: processes messages */
+ 	struct work_struct		work_process_msg;
++	/**
++	 * @timeout: timeout for the scheduler instance, to be restored
++	 * during exec queue re-initialization
++	 */
++	long				timeout;
+ };
+ 
+ #define xe_sched_entity		drm_sched_entity
+diff --git a/drivers/gpu/drm/xe/xe_guc_submit.c b/drivers/gpu/drm/xe/xe_guc_submit.c
+index 20c44b0606f8..5d51f2c01ca1 100644
+--- a/drivers/gpu/drm/xe/xe_guc_submit.c
++++ b/drivers/gpu/drm/xe/xe_guc_submit.c
+@@ -2183,6 +2183,14 @@ static int guc_exec_queue_init(struct xe_exec_queue *q)
+ 	return err;
+ }
+ 
++static void guc_exec_queue_reinit_kernel(struct xe_exec_queue *q)
++{
++	xe_gt_assert(q->gt, q->flags & EXEC_QUEUE_FLAG_KERNEL);
++
++	atomic_set(&q->guc->state, 0);
++	xe_sched_reinit(&q->guc->sched);
++}
++
+ static void guc_exec_queue_kill(struct xe_exec_queue *q)
+ {
+ 	trace_xe_exec_queue_kill(q);
+@@ -2677,6 +2685,7 @@ static u64 guc_exec_queue_reset_status(struct xe_exec_queue *q)
+  */
+ static const struct xe_exec_queue_ops guc_exec_queue_ops = {
+ 	.init = guc_exec_queue_init,
++	.reinit_kernel = guc_exec_queue_reinit_kernel,
+ 	.kill = guc_exec_queue_kill,
+ 	.fini = guc_exec_queue_fini,
+ 	.destroy = guc_exec_queue_destroy,
+-- 
+2.43.0
+

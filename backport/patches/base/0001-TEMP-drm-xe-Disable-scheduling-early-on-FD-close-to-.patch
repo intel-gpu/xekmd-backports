@@ -38,7 +38,7 @@ Signed-off-by: Pravalika Gurram <pravalika.gurram@intel.com>
  2 files changed, 69 insertions(+), 5 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/xe_guc_exec_queue_types.h b/drivers/gpu/drm/xe/xe_guc_exec_queue_types.h
-index 74b711abe..89397e1e6 100644
+index 74b711abe257..89397e1e6546 100644
 --- a/drivers/gpu/drm/xe/xe_guc_exec_queue_types.h
 +++ b/drivers/gpu/drm/xe/xe_guc_exec_queue_types.h
 @@ -36,7 +36,7 @@ struct xe_guc_exec_queue {
@@ -51,10 +51,10 @@ index 74b711abe..89397e1e6 100644
  	/** @destroy_async: do final destroy async from this worker */
  	struct work_struct destroy_async;
 diff --git a/drivers/gpu/drm/xe/xe_guc_submit.c b/drivers/gpu/drm/xe/xe_guc_submit.c
-index dc09502e6..01f37bdb7 100644
+index d3149bdf11c1..45515cd1fd56 100644
 --- a/drivers/gpu/drm/xe/xe_guc_submit.c
 +++ b/drivers/gpu/drm/xe/xe_guc_submit.c
-@@ -2020,6 +2020,38 @@ static void __guc_exec_queue_process_msg_set_multi_queue_priority(struct xe_sche
+@@ -2052,6 +2052,38 @@ static void __guc_exec_queue_process_msg_set_multi_queue_priority(struct xe_sche
  	kfree(msg);
  }
  
@@ -93,7 +93,7 @@ index dc09502e6..01f37bdb7 100644
  static void __guc_exec_queue_process_msg_cgp_sync(struct xe_sched_msg *msg,
  						  bool bound)
  {
-@@ -2040,6 +2072,7 @@ static void __guc_exec_queue_process_msg_cgp_sync(struct xe_sched_msg *msg,
+@@ -2072,6 +2104,7 @@ static void __guc_exec_queue_process_msg_cgp_sync(struct xe_sched_msg *msg,
  #define RESUME				4
  #define SET_MULTI_QUEUE_PRIORITY	5
  #define CGP_SYNC_MSG			6
@@ -101,7 +101,7 @@ index dc09502e6..01f37bdb7 100644
  #define OPCODE_MASK	0xf
  #define MSG_LOCKED	BIT(8)
  #define MSG_HEAD	BIT(9)
-@@ -2074,6 +2107,9 @@ static void guc_exec_queue_process_msg(struct xe_sched_msg *msg,
+@@ -2106,6 +2139,9 @@ static void guc_exec_queue_process_msg(struct xe_sched_msg *msg,
  	case CGP_SYNC_MSG:
  		__guc_exec_queue_process_msg_cgp_sync(msg, bound);
  		break;
@@ -111,19 +111,19 @@ index dc09502e6..01f37bdb7 100644
  	default:
  		XE_WARN_ON("Unknown message type");
  	}
-@@ -2196,8 +2232,22 @@ static int guc_exec_queue_init(struct xe_exec_queue *q)
- 	return err;
+@@ -2236,8 +2272,22 @@ static void guc_exec_queue_reinit_kernel(struct xe_exec_queue *q)
+ 	xe_sched_reinit(&q->guc->sched);
  }
  
 +static bool guc_exec_queue_try_add_msg(struct xe_exec_queue *q,
-+   struct xe_sched_msg *msg,
-+   u32 opcode);
++				       struct xe_sched_msg *msg,
++				       u32 opcode);
 +
-+#define STATIC_MSG_CLEANUP 0
-+#define STATIC_MSG_SUSPEND 1
-+#define STATIC_MSG_RESUME  2
-+#define STATIC_MSG_CGP_SYNC   3
-+#define STATIC_MSG_KILL       4
++#define STATIC_MSG_CLEANUP	0
++#define STATIC_MSG_SUSPEND	1
++#define STATIC_MSG_RESUME	2
++#define STATIC_MSG_CGP_SYNC	3
++#define STATIC_MSG_KILL		4
 +
  static void guc_exec_queue_kill(struct xe_exec_queue *q)
  {
@@ -134,7 +134,7 @@ index dc09502e6..01f37bdb7 100644
  	trace_xe_exec_queue_kill(q);
  	set_exec_queue_killed(q);
  	/*
-@@ -2207,6 +2257,24 @@ static void guc_exec_queue_kill(struct xe_exec_queue *q)
+@@ -2247,6 +2297,24 @@ static void guc_exec_queue_kill(struct xe_exec_queue *q)
  	 * stays set until the queue is torn down.
  	 */
  	suspend_wait_wake(q);
@@ -159,7 +159,7 @@ index dc09502e6..01f37bdb7 100644
  	xe_guc_exec_queue_trigger_cleanup(q);
  }
  
-@@ -2259,10 +2327,6 @@ static bool guc_exec_queue_try_add_msg(struct xe_exec_queue *q,
+@@ -2299,10 +2367,6 @@ static bool guc_exec_queue_try_add_msg(struct xe_exec_queue *q,
  	return true;
  }
  

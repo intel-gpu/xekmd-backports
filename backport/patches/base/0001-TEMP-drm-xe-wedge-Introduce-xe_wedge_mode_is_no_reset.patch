@@ -2,6 +2,7 @@ From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Raag Jadav <raag.jadav@intel.com>
 Date: Thu, 19 Nov 2026 15:52:18 +0530
 Subject: [PATCH] [TEMP] drm/xe/wedge: Introduce xe_wedge_mode_is_no_reset()
+
 Convert open-coded XE_WEDGED_MODE_UPON_ANY_HANG_NO_RESET check into its
 own helper.
 
@@ -20,7 +21,7 @@ Signed-off-by: Pravalika Gurram <pravalika.gurram@intel.com>
  7 files changed, 15 insertions(+), 9 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/xe_drm_ras.c b/drivers/gpu/drm/xe/xe_drm_ras.c
-index 3ca6c8234..86c589437 100644
+index 3ca6c82345dd..86c589437a9f 100644
 --- a/drivers/gpu/drm/xe/xe_drm_ras.c
 +++ b/drivers/gpu/drm/xe/xe_drm_ras.c
 @@ -21,7 +21,7 @@ static const char * const error_severity[] = DRM_XE_RAS_ERROR_SEVERITY_NAMES;
@@ -33,7 +34,7 @@ index 3ca6c8234..86c589437 100644
  
  	if (!info || !info[error_id].name)
 diff --git a/drivers/gpu/drm/xe/xe_guc_ads.c b/drivers/gpu/drm/xe/xe_guc_ads.c
-index f275e484c..ba5127f50 100644
+index f275e484c2e2..ba5127f5099d 100644
 --- a/drivers/gpu/drm/xe/xe_guc_ads.c
 +++ b/drivers/gpu/drm/xe/xe_guc_ads.c
 @@ -30,6 +30,7 @@
@@ -54,7 +55,7 @@ index f275e484c..ba5127f50 100644
  
  	ads_blob_write(ads, policies.global_flags, global_flags);
 diff --git a/drivers/gpu/drm/xe/xe_guc_capture.c b/drivers/gpu/drm/xe/xe_guc_capture.c
-index df0b73ab4..0622ab437 100644
+index df0b73ab4354..0622ab437dad 100644
 --- a/drivers/gpu/drm/xe/xe_guc_capture.c
 +++ b/drivers/gpu/drm/xe/xe_guc_capture.c
 @@ -35,6 +35,7 @@
@@ -75,10 +76,10 @@ index df0b73ab4..0622ab437 100644
  
  	if (!xe_device_uc_enabled(xe))
 diff --git a/drivers/gpu/drm/xe/xe_guc_submit.c b/drivers/gpu/drm/xe/xe_guc_submit.c
-index 56c19f1ac..f1e27e713 100644
+index 43b60c37ed6d..04bdfe415e42 100644
 --- a/drivers/gpu/drm/xe/xe_guc_submit.c
 +++ b/drivers/gpu/drm/xe/xe_guc_submit.c
-@@ -1428,7 +1428,7 @@ void xe_guc_submit_wedge(struct xe_guc *guc)
+@@ -1434,7 +1434,7 @@ void xe_guc_submit_wedge(struct xe_guc *guc)
  	if (!guc->submission_state.initialized)
  		return;
  
@@ -87,7 +88,7 @@ index 56c19f1ac..f1e27e713 100644
  		mutex_lock(&guc->submission_state.lock);
  		xa_for_each(&guc->submission_state.exec_queue_lookup, index, q)
  			if (xe_exec_queue_get_unless_zero(q))
-@@ -1449,7 +1449,7 @@ static bool guc_submit_hint_wedged(struct xe_guc *guc)
+@@ -1455,7 +1455,7 @@ static bool guc_submit_hint_wedged(struct xe_guc *guc)
  {
  	struct xe_device *xe = guc_to_xe(guc);
  
@@ -97,10 +98,10 @@ index 56c19f1ac..f1e27e713 100644
  
  	if (xe_wedged(xe))
 diff --git a/drivers/gpu/drm/xe/xe_pci_error.c b/drivers/gpu/drm/xe/xe_pci_error.c
-index 6b75d6fd0..9cf2e7892 100644
+index 2a68f98b57bb..69592649c969 100644
 --- a/drivers/gpu/drm/xe/xe_pci_error.c
 +++ b/drivers/gpu/drm/xe/xe_pci_error.c
-@@ -128,7 +128,7 @@ static pci_ers_result_t xe_pci_error_mmio_enabled(struct pci_dev *pdev)
+@@ -179,7 +179,7 @@ static pci_ers_result_t xe_pci_error_mmio_enabled(struct pci_dev *pdev)
  	action = xe_ras_process_errors(xe);
  
  	/* User wants to debug the error, prevent reset */
@@ -110,10 +111,10 @@ index 6b75d6fd0..9cf2e7892 100644
  		return PCI_ERS_RESULT_DISCONNECT;
  	}
 diff --git a/drivers/gpu/drm/xe/xe_wedge.c b/drivers/gpu/drm/xe/xe_wedge.c
-index 2f35937c5..ca62190d6 100644
+index dffbde7a85bc..a0abd64c23e2 100644
 --- a/drivers/gpu/drm/xe/xe_wedge.c
 +++ b/drivers/gpu/drm/xe/xe_wedge.c
-@@ -117,7 +117,7 @@ void xe_wedge_declare(struct xe_device *xe, unsigned long method)
+@@ -175,7 +175,7 @@ void xe_wedge_declare(struct xe_device *xe, unsigned long method)
  	 * hangs, so wedge the device with 'none' recovery method and have
  	 * it available to the user for debugging.
  	 */
@@ -122,7 +123,7 @@ index 2f35937c5..ca62190d6 100644
  		xe->wedged.method = DRM_WEDGE_RECOVERY_NONE;
  	else
  		xe->wedged.method = method;
-@@ -163,8 +163,7 @@ static bool wedge_mode_needs_policy_update(struct xe_device *xe, enum xe_wedged_
+@@ -221,8 +221,7 @@ static bool wedge_mode_needs_policy_update(struct xe_device *xe, enum xe_wedged_
  	if (xe->wedged.mode == mode)
  		return false;
  
@@ -133,11 +134,11 @@ index 2f35937c5..ca62190d6 100644
  
  	return false;
 diff --git a/drivers/gpu/drm/xe/xe_wedge.h b/drivers/gpu/drm/xe/xe_wedge.h
-index 3b5499dfc..cfb333d4c 100644
+index f2cab855db35..edb5174c5a75 100644
 --- a/drivers/gpu/drm/xe/xe_wedge.h
 +++ b/drivers/gpu/drm/xe/xe_wedge.h
-@@ -17,6 +17,11 @@ static inline bool xe_wedged(struct xe_device *xe)
- 	return atomic_read(&xe->wedged.flag);
+@@ -26,6 +26,11 @@ static inline bool xe_wedged_permanent(struct xe_device *xe)
+ 	return atomic_read(&xe->wedged.perm);
  }
  
 +static inline bool xe_wedge_mode_is_no_reset(struct xe_device *xe)

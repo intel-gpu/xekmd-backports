@@ -40,6 +40,12 @@ This format provides direct traceability to the Xe KMD Backport and OOT-backport
 
 | Release version | Source | SHA | Commit header |
 |---|---|---|---|
+| `xebr_v7.3.31_261118.20` | | | |
+| | linux-next | [`d3f1b058a`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=d3f1b058a77d1754d469ea4eaf43e754d43cdc4c>) | &#91;TEMP&#93; drm/xe/ggtt: invalidate engine GGTT TLBs for multi-queue GTs |
+| | linux-next | [`4b89c9188`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=4b89c9188b1d0bbdc7b0e2f3531eeef9e2732ec8>) | drm/xe/ggtt: Report GGTT errors using structured logging |
+| | linux-next | [`ee460b885`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=ee460b8855d4a419a204bb68d91675e33b0c0d61>) | drm/xe/ggtt: fault on unmapped GGTT for multi-queue platforms |
+| | linux-next | [`d3f1b058a`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=d3f1b058a77d1754d469ea4eaf43e754d43cdc4c>) | drm/xe/ggtt: invalidate engine GGTT TLBs for multi-queue GTs |
+| | linux-next | [`0f0a5aba8`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=0f0a5aba875992c4d0aaf8c6178550557fa38ce2>) | drm/xe/tlb_inval: add xe_tlb_inval_ggtt_full() GGTT invalidation helper |
 | `xebr_v7.3.30_261118.20` | | | |
 | | ML v1 | [Patchwork](<https://patchwork.freedesktop.org/patch/778919/?series=181226&rev=1>) | &#91;TEMP&#93; drm/xe: Enable read L3 caching for all engines |
 | | linux-next | [`c049329c3`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=c049329c353ca678c71db1408855cc0ec4f1418d>) | drm/xe/ras: Downgrade repeated page removal message to debug |

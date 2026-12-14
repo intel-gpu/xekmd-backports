@@ -15,6 +15,7 @@ Since it is just for showcasing the capabilities of the next-gen GPUs so quality
 |2. | Feature patches send to public mailing list for review |backport/patches/features |
 |3. | Script to create kernel | backport.sh|
 |4. | File containing list of patches to pick-up and apply on top of kernel | series|
+|5. | xFile patches (direct GPU-to-storage I/O), see [xFile](#xfile) | backport/patches/xFile |
 
 Note: 
 1. Patches present in base will be removed once merged in mainline kernel.
@@ -22,6 +23,7 @@ Note:
 3. Patches present in features will use prelim uapi to avoid conflict in updates, once patches are merged in drm-tip, uapi will change from prelim to normal.
 4. prelim uapi will be maintained at [drm-uapi-helper](https://github.com/intel-gpu/drm-uapi-helper/tree/xe).
 5. Patches present in oot directory are applied only when using the `-c <oot>` option.
+6. Patches present in xFile directory are applied only when using the `-c xfile` option.
 
 # Available Branches
 
@@ -43,7 +45,7 @@ backport.sh < options >
 
 ||options |description |
 |-- |--|--| 
-|1. |create-tree| Create kernel tree based on given option <base/features/oot> (default)|
+|1. |create-tree| Create kernel tree based on given option <base/features/oot/xfile> (default)|
 |2. |delete-tree| Delete the tree|
 |3. |reset-tree| Delete the existing tree and re-create it|
 |4. |override| Overrides existing tree|
@@ -54,7 +56,13 @@ backport.sh < options >
 ```bash
 ./backport.sh -c oot
 ```
-This applies all patches including those in `backport/patches/oot/` directory.
+This applies the base, features, staging and oot patches.
+
+### Create tree with the xFile patches included
+```bash
+./backport.sh -c xfile
+```
+This applies the base, features and staging patches, then those in `backport/patches/xFile/`. See [xFile](#xfile).
 
 # Debugging
 
@@ -112,7 +120,8 @@ backport/patches/
 │   ├── .
 │   ├── .
 │   └── <feature N>
-└── oot/            # Out-of-tree patches
+├── oot/            # Out-of-tree patches
+└── xFile/          # xFile direct GPU-to-storage I/O patches (see xFile)
 ```
 
 #### Placement Rules:
@@ -122,6 +131,7 @@ backport/patches/
   - If the feature directory doesn't exist, create one with a descriptive name
 - **`backport/patches/fixes/<feature-name>/`** Fixes related to feature
 **`backport/patches/oot/`** - For out-of-tree patches.
+- **`backport/patches/xFile/`** - For xFile patches only, listed in the `# xFile` section of `series` and applied only with `-c xfile` (see [xFile](#xfile))
 
 **Examples:**
 - Bug fix → `backport/patches/base/0001-fix-memory-leak.patch`
@@ -175,6 +185,33 @@ After successful tree generation, verify your changes:
 - Commit your changes (patch file + series file update)
 - Create a pull request with clear description
 - Reference upstream commit or mailing list discussion
+
+# xFile
+
+xFile is not an Xe feature. It is direct GPU-to-storage I/O: io_uring reads
+and writes to and from a dma-buf, such as Xe device memory, with no bounce
+through system memory. The patches backport the upstream dma-buf read/write
+series (merged for Linux v7.4, in v7.4-rc1 and -rc2) and two mainline fixes to its
+NVMe code (v7.4-rc6), and add file system support (XFS and ext4 direct I/O,
+with the iomap, block and io_uring changes it needs) that is open source but
+not merged yet, so that xFile can be tested together with the Xe KMD
+backports on v7.3. They live in `backport/patches/xFile/`, in the `# xFile`
+section of `series` (after `# staging`, before `# oot`), and are applied only
+when requested:
+
+```bash
+./backport.sh -c xfile
+```
+
+`./backport.sh -c`, `-c features`, `-c base` and `-c oot` build the same trees
+as before; they skip the `# xFile` section.
+
+Each patch names its source in its last line: a merged patch in
+`(backported from commit <sha> mainline <first tag containing it>)`, and a
+patch that is not merged yet, marked `[TEMP]`, in
+`(backported from https://github.com/tsg-/xFileLinux/commit/<sha>)`.
+
+Contact for xFile: william.power@intel.com, tushar.gohad@intel.com
 
 # License
 

@@ -96,30 +96,20 @@ diff --git a/drivers/gpu/drm/xe/xe_device.c b/drivers/gpu/drm/xe/xe_device.c
  static long xe_drm_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
  {
  	struct drm_file *file_priv = file->private_data;
-@@ -282,6 +351,11 @@ static long xe_drm_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
- 	ret = ACQUIRE_ERR(xe_pm_runtime_ioctl, &pm);
- 	if (ret >= 0) {
- 		xe_eudebug_discovery_lock(xe, cmd);
+@@ -290,1 +359,6 @@ static long xe_drm_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 +#ifdef BPM_DRM_FILE_CLIENT_NAME_NOT_PRESENT
 +		if (xe_is_client_name_ioctl(cmd))
 +			ret = xe_client_name_ioctl(file, cmd, arg);
 +		else
 +#endif
  		ret = drm_ioctl(file, cmd, arg);
- 		xe_eudebug_discovery_unlock(xe, cmd);
- 	}
-@@ -303,6 +377,11 @@ static long xe_drm_compat_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
- 	ret = ACQUIRE_ERR(xe_pm_runtime_ioctl, &pm);
- 	if (ret >= 0) {
- 		xe_eudebug_discovery_lock(xe, cmd);
+@@ -319,1 +393,6 @@ static long xe_drm_compat_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
 +#ifdef BPM_DRM_FILE_CLIENT_NAME_NOT_PRESENT
 +		if (xe_is_client_name_ioctl(cmd))
 +			ret = xe_client_name_ioctl(file, cmd, (unsigned long)compat_ptr(arg));
 +		else
 +#endif
  		ret = drm_compat_ioctl(file, cmd, arg);
- 		xe_eudebug_discovery_unlock(xe, cmd);
- 	}
 @@ -419,7 +498,25 @@ static int xe_mmap(struct file *filp, struct vm_area_struct *vma)
  	return drm_gem_mmap(filp, vma);
  }

@@ -1,0 +1,89 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Arvind Yadav <arvind.yadav@intel.com>
+Date: Fri, 11 Dec 2026 13:57:31 +0530
+Subject: [TEMP] drm/xe/migrate: Only walk prepared PT ops when updating page
+ tables
+
+vm_bind_ioctl_ops_parse() reserves one PT op slot per tile for the
+unbind half of a REMAP. unbind_op_prepare() returns without using that
+slot when the old VMA has no tile_present or tile_staged bit for the
+tile, so current_op ends up smaller than num_ops.
+
+xe_migrate_update_pgtables_cpu() and __xe_migrate_update_pgtables()
+walk all num_ops entries. The ops array is not zeroed, so the last
+slot holds garbage, and pt_op->entries and pt_op->num_entries from it
+are used to build the page table update:
+
+  UBSAN: invalid-load in ../drivers/gpu/drm/xe/xe_migrate.c:1851:13
+  load of value 107 is not a valid value for type '_Bool'
+
+Walk only the first current_op entries. Those are the ops that were
+prepared, and the commit and abort paths in xe_pt.c already stop at
+current_op.
+
+Backport-only fix: upstream mainline removed this path in commit
+f5708e761ed6199c47ce1597ba713f89bce83495 drm-xe-next ("drm/xe: Add CPU
+bind layer"), where xe_cpu_bind_update_pgtables() already iterates
+using current_op.
+
+Fixes: e8babb280b5e ("drm/xe: Convert multiple bind ops into single job")
+Issue-id: VLK-104278
+Signed-off-by: Arvind Yadav <arvind.yadav@intel.com>
+Reviewed-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Signed-off-by: Varun Gupta <varun.gupta@intel.com>
+---
+ drivers/gpu/drm/xe/xe_migrate.c | 10 +++++-----
+ 1 file changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_migrate.c b/drivers/gpu/drm/xe/xe_migrate.c
+index 06f20664f..c0d8117cf 100644
+--- a/drivers/gpu/drm/xe/xe_migrate.c
++++ b/drivers/gpu/drm/xe/xe_migrate.c
+@@ -1849,7 +1849,7 @@ xe_migrate_update_pgtables_cpu(struct xe_migrate *m,
+ 			return ERR_PTR(err);
+ 	}
+ 
+-	for (i = 0; i < pt_update_ops->num_ops; ++i) {
++	for (i = 0; i < pt_update_ops->current_op; ++i) {
+ 		const struct xe_vm_pgtable_update_op *pt_op =
+ 			&pt_update_ops->ops[i];
+ 
+@@ -1895,7 +1895,7 @@ __xe_migrate_update_pgtables(struct xe_migrate *m,
+ 	bool is_migrate = pt_update_ops->q == m->q;
+ 	bool usm = is_migrate && xe->info.has_usm;
+ 
+-	for (i = 0; i < pt_update_ops->num_ops; ++i) {
++	for (i = 0; i < pt_update_ops->current_op; ++i) {
+ 		struct xe_vm_pgtable_update_op *pt_op = &pt_update_ops->ops[i];
+ 		struct xe_vm_pgtable_update *updates = pt_op->entries;
+ 
+@@ -1963,7 +1963,7 @@ __xe_migrate_update_pgtables(struct xe_migrate *m,
+ 			bb->cs[bb->len++] = ofs;
+ 			bb->cs[bb->len++] = 0; /* upper_32_bits */
+ 
+-			for (; i < pt_update_ops->num_ops; ++i) {
++			for (; i < pt_update_ops->current_op; ++i) {
+ 				struct xe_vm_pgtable_update_op *pt_op =
+ 					&pt_update_ops->ops[i];
+ 				struct xe_vm_pgtable_update *updates = pt_op->entries;
+@@ -2000,7 +2000,7 @@ next_cmd:
+ 
+ 		addr = xe_migrate_vm_addr(ppgtt_ofs, 0) +
+ 			(page_ofs / sizeof(u64)) * XE_PAGE_SIZE;
+-		for (i = 0; i < pt_update_ops->num_ops; ++i) {
++		for (i = 0; i < pt_update_ops->current_op; ++i) {
+ 			struct xe_vm_pgtable_update_op *pt_op =
+ 				&pt_update_ops->ops[i];
+ 			struct xe_vm_pgtable_update *updates = pt_op->entries;
+@@ -2018,7 +2018,7 @@ next_cmd:
+ 		bb->cs[bb->len++] = MI_BATCH_BUFFER_END;
+ 		update_idx = bb->len;
+ 
+-		for (i = 0; i < pt_update_ops->num_ops; ++i) {
++		for (i = 0; i < pt_update_ops->current_op; ++i) {
+ 			struct xe_vm_pgtable_update_op *pt_op =
+ 				&pt_update_ops->ops[i];
+ 			struct xe_vm_pgtable_update *updates = pt_op->entries;
+-- 
+2.43.0
+

@@ -1,0 +1,179 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Kanaka Raju Nayana <kanaka.raju.nayana@intel.com>
+Date: Mon, 14 Dec 2026 19:04:49 +0530
+Subject: drm/xe: backport EU-debug client debugfs support
+
+Older kernels lack per-client DRM debugfs directories. Create a client
+directory for debug data and remove it before VM teardown. Adapt EU-debug
+cleanup, locking and helpers for older kernels.
+
+Signed-off-by: Kanaka Raju Nayana <kanaka.raju.nayana@intel.com>
+
+diff --git a/drivers/gpu/drm/xe/xe_client_debugfs.c b/drivers/gpu/drm/xe/xe_client_debugfs.c
+index bf7fd63..2fd0a53 100644
+--- a/drivers/gpu/drm/xe/xe_client_debugfs.c
++++ b/drivers/gpu/drm/xe/xe_client_debugfs.c
+@@ -11,6 +11,9 @@
+ #include "xe_debug_data_types.h"
+ #include "xe_device.h"
+ #include "xe_device_types.h"
++#ifdef BPM_DRM_FILE_DEBUGFS_CLIENT_NOT_PRESENT
++#include "xe_drm_client.h"
++#endif
+ #include "xe_vm.h"
+ #include "xe_vm_types.h"
+ 
+@@ -126,9 +129,40 @@ static const struct file_operations debug_data_fops = {
+  */
+ void prelim_xe_client_debugfs_register(struct xe_file *xef)
+ {
++#ifdef BPM_DRM_FILE_DEBUGFS_CLIENT_NOT_PRESENT
++	struct drm_minor *minor = xef->xe->drm.primary;
++	struct dentry *parent;
++	char name[32];
++	u64 client_id;
++
++	if (!minor || IS_ERR_OR_NULL(minor->debugfs_root))
++		return;
++#ifdef BPM_DRM_FILE_CLIENT_ID_NOT_PRESENT
++	client_id = xef->client->id;
++#else
++	client_id = xef->drm->client_id;
++#endif
++	snprintf(name, sizeof(name), "client-%llu", (unsigned long long)client_id);
++	parent = debugfs_create_dir(name, minor->debugfs_root->d_parent);
++	if (IS_ERR_OR_NULL(parent))
++		return;
++	xef->compat_debugfs_client = dget(parent);
++	debugfs_create_file("debug_data", 0444, parent, xef, &debug_data_fops);
++#else
+ 	if (IS_ERR_OR_NULL(xef->drm->debugfs_client))
+ 		return;
+ 
+ 	debugfs_create_file("debug_data", 0444, xef->drm->debugfs_client, xef,
+ 			    &debug_data_fops);
++#endif
++}
++
++#ifdef BPM_DRM_FILE_DEBUGFS_CLIENT_NOT_PRESENT
++void prelim_xe_client_debugfs_unregister(struct xe_file *xef)
++{
++	if (xef->compat_debugfs_client) {
++		debugfs_remove_recursive(xef->compat_debugfs_client);
++		dput(xef->compat_debugfs_client);
++	}
+ }
++#endif
+diff --git a/drivers/gpu/drm/xe/xe_client_debugfs.h b/drivers/gpu/drm/xe/xe_client_debugfs.h
+index 97f2c03..56a1974 100644
+--- a/drivers/gpu/drm/xe/xe_client_debugfs.h
++++ b/drivers/gpu/drm/xe/xe_client_debugfs.h
+@@ -10,8 +10,14 @@ struct xe_file;
+ 
+ #ifdef CONFIG_DEBUG_FS
+ void prelim_xe_client_debugfs_register(struct xe_file *xef);
++#ifdef BPM_DRM_FILE_DEBUGFS_CLIENT_NOT_PRESENT
++void prelim_xe_client_debugfs_unregister(struct xe_file *xef);
++#endif
+ #else
+ static inline void prelim_xe_client_debugfs_register(struct xe_file *xef) { }
++#ifdef BPM_DRM_FILE_DEBUGFS_CLIENT_NOT_PRESENT
++static inline void prelim_xe_client_debugfs_unregister(struct xe_file *xef) { }
++#endif
+ #endif
+ 
+ #endif
+diff --git a/drivers/gpu/drm/xe/xe_debug_data.c b/drivers/gpu/drm/xe/xe_debug_data.c
+--- a/drivers/gpu/drm/xe/xe_debug_data.c
++++ b/drivers/gpu/drm/xe/xe_debug_data.c
+@@ -3,6 +3,8 @@
+  * Copyright © 2025 Intel Corporation
+  */
+ 
++#include <linux/string.h>
++
+ #include "xe_debug_data.h"
+ #include "xe_debug_data_types.h"
+ #include "xe_vm.h"
+diff --git a/drivers/gpu/drm/xe/xe_device.c b/drivers/gpu/drm/xe/xe_device.c
+index d276ac1..1d36ff3 100644
+--- a/drivers/gpu/drm/xe/xe_device.c
++++ b/drivers/gpu/drm/xe/xe_device.c
+@@ -194,6 +194,10 @@ static void xe_file_close(struct drm_device *dev, struct drm_file *file)
+ 
+ 	guard(xe_pm_runtime)(xe);
+ 
++#ifdef BPM_DRM_FILE_DEBUGFS_CLIENT_NOT_PRESENT
++	prelim_xe_client_debugfs_unregister(xef);
++#endif
++
+ 	/* Block new VM work before starting asynchronous queue teardown. */
+ 	xa_for_each(&xef->vm.xa, idx, vm)
+ 		xe_vm_close_start(vm);
+diff --git a/drivers/gpu/drm/xe/xe_device_types.h b/drivers/gpu/drm/xe/xe_device_types.h
+index 71c2165..b97905c 100644
+--- a/drivers/gpu/drm/xe/xe_device_types.h
++++ b/drivers/gpu/drm/xe/xe_device_types.h
+@@ -706,6 +706,10 @@ struct xe_file {
+ 	/** @drm: base DRM file */
+ 	struct drm_file *drm;
+ 
++#ifdef BPM_DRM_FILE_DEBUGFS_CLIENT_NOT_PRESENT
++	struct dentry *compat_debugfs_client;
++#endif
++
+ 	/** @vm: VM state for file */
+ 	struct {
+ 		/** @vm.xa: xarray to store VMs */
+diff --git a/drivers/gpu/drm/xe/xe_eudebug.c b/drivers/gpu/drm/xe/xe_eudebug.c
+index aaffb86..68983f3 100644
+--- a/drivers/gpu/drm/xe/xe_eudebug.c
++++ b/drivers/gpu/drm/xe/xe_eudebug.c
+@@ -35,6 +35,13 @@
+ #include "xe_sync.h"
+ #include "xe_vm.h"
+ 
++DEFINE_FREE(xe_eudebug_fput, struct file *, if (!IS_ERR_OR_NULL(_T)) fput(_T))
++DEFINE_CLASS(xe_eudebug_rwsem_write, struct rw_semaphore *,
++	     if (!IS_ERR_OR_NULL(_T)) up_write(_T),
++	     ({ int error = down_write_killable(lock);
++		error ? ERR_PTR(error) : lock; }),
++	     struct rw_semaphore *lock)
++
+ /**
+  * DOC: Connection Establishment
+  *
+@@ -1986,7 +1989,7 @@ xe_eudebug_attach(struct xe_device *xe, struct drm_file *parent_file,
+ 	if (XE_IOCTL_DBG(xe, target_fd > INT_MAX))
+ 		return -EBADF;
+ 
+-	struct file *file __free(fput) = fget(target_fd);
++	struct file *file __free(xe_eudebug_fput) = fget(target_fd);
+ 	if (XE_IOCTL_DBG(xe, !file))
+ 		return -EBADF;
+ 
+@@ -2015,8 +2022,7 @@ xe_eudebug_attach(struct xe_device *xe, struct drm_file *parent_file,
+ 	 * This waits for the gated ioctls already in flight, which can stall
+ 	 * in their user copies. Killable, so that the debugger can give up.
+ 	 */
+-	ACQUIRE(rwsem_write_kill, ioctl_lock)(&target_xef->eudebug.ioctl_lock);
+-	ret = ACQUIRE_ERR(rwsem_write_kill, &ioctl_lock);
+-	if (ret)
+-		return ret;
++	CLASS(xe_eudebug_rwsem_write, ioctl_lock)(&target_xef->eudebug.ioctl_lock);
++	if (IS_ERR(ioctl_lock))
++		return PTR_ERR(ioctl_lock);
+ 
+diff --git a/drivers/gpu/drm/xe/xe_eudebug_vm.c b/drivers/gpu/drm/xe/xe_eudebug_vm.c
+index 861f1ea..fa260a8 100644
+--- a/drivers/gpu/drm/xe/xe_eudebug_vm.c
++++ b/drivers/gpu/drm/xe/xe_eudebug_vm.c
+@@ -281,7 +281,7 @@ static ssize_t __xe_eudebug_vm_access(struct file *file,
+ 
+ 	if (XE_IOCTL_DBG(xe, vm != vmf->vm)) {
+ 		eu_warn(d, "vm_access(%s): vm handle mismatch vm_handle=%llu, flags=0x%llx, pos=%llu, count=%zu\n",
+-			str_write_read(write),
++			write ? "write" : "read",
+ 			vmf->vm_handle, vmf->flags, pos, count);
+ 		xe_vm_put(vm);
+ 		return -EINVAL;

@@ -3,6 +3,13 @@
 #include_next <linux/string.h>
 #include <linux/string_choices.h>
 
+#ifdef BPM_MEM_IS_ZERO_NOT_PRESENT
+static inline bool mem_is_zero(const void *start, size_t size)
+{
+	return !memchr_inv(start, 0, size);
+}
+#endif
+
 #ifndef memset_after
 #define memset_after(obj, v, member)					\
 ({									\

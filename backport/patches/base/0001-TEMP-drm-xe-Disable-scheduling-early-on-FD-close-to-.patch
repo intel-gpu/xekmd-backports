@@ -23,19 +23,27 @@ the early disable. If the queue has no references when the KILL message
 is processed, let the following CLEANUP message handle teardown. Assert
 that the queue is referenced when kill is entered.
 
+Allow a killed queue in the run_job state assertion: early KILL can
+leave a disable pending before TDR stops the submission worker. The
+existing killed check prevents normal job submission. This also allows
+a killed queue that is marked destroyed to pass the assertion.
+
+v7: Allow killed queues in the run_job state assertion.
+
 Bv1: Update to rev4 [Pravalika]
+Bv2: Update to rev7 [kbommu]
 
 Cc: Wang Xin <x.wang@intel.com>
 Cc: Jia Yao <jia.yao@intel.com>
 Signed-off-by: Matthew Brost <matthew.brost@intel.com>
 Signed-off-by: Daniel Charles <daniel.charles@intel.com>
-(backported from https://patchwork.freedesktop.org/series/175996/#rev4)
+(backported from https://patchwork.freedesktop.org/series/175996/#rev7)
 Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
 Signed-off-by: Pravalika Gurram <pravalika.gurram@intel.com>
 ---
  drivers/gpu/drm/xe/xe_guc_exec_queue_types.h |  2 +-
- drivers/gpu/drm/xe/xe_guc_submit.c           | 72 ++++++++++++++++++--
- 2 files changed, 69 insertions(+), 5 deletions(-)
+ drivers/gpu/drm/xe/xe_guc_submit.c           | 73 ++++++++++++++++++++++++++--
+ 2 files changed, 69 insertions(+), 6 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/xe_guc_exec_queue_types.h b/drivers/gpu/drm/xe/xe_guc_exec_queue_types.h
 index 74b711abe..89397e1e6 100644
@@ -51,15 +59,25 @@ index 74b711abe..89397e1e6 100644
  	/** @destroy_async: do final destroy async from this worker */
  	struct work_struct destroy_async;
 diff --git a/drivers/gpu/drm/xe/xe_guc_submit.c b/drivers/gpu/drm/xe/xe_guc_submit.c
-index dc09502e6..01f37bdb7 100644
+index 2918685ed..a11b82326 100644
 --- a/drivers/gpu/drm/xe/xe_guc_submit.c
 +++ b/drivers/gpu/drm/xe/xe_guc_submit.c
-@@ -2020,6 +2020,38 @@ static void __guc_exec_queue_process_msg_set_multi_queue_priority(struct xe_sche
- 	kfree(msg);
+@@ -1295,7 +1295,8 @@ guc_exec_queue_run_job(struct drm_sched_job *drm_job)
+ 		exec_queue_killed_or_banned_or_wedged(q);
+ 
+ 	xe_gt_assert(guc_to_gt(guc), !(exec_queue_destroyed(q) || exec_queue_pending_disable(q)) ||
+-		     exec_queue_banned(q) || exec_queue_suspended(q));
++		     exec_queue_banned(q) || exec_queue_suspended(q) ||
++		     exec_queue_killed(q));
+ 
+ 	trace_xe_sched_job_run(job);
+ 
+@@ -2066,12 +2067,45 @@ static void __guc_exec_queue_process_msg_cgp_sync(struct xe_sched_msg *msg,
+ 		guc_exec_queue_send_cgp_sync(q, 0);
  }
  
 +static void __guc_exec_queue_process_msg_kill(struct xe_sched_msg *msg,
-+		bool bound)
++					      bool bound)
 +{
 +	struct xe_exec_queue *q = msg->private_data;
 +	struct xe_exec_queue *primary = xe_exec_queue_multi_queue_primary(q);
@@ -71,13 +89,13 @@ index dc09502e6..01f37bdb7 100644
 +		return;
 +
 +	ret = wait_event_timeout(guc->ct.wq,
-+			(!exec_queue_pending_enable(primary) &&
-+			 !exec_queue_pending_disable(primary)) ||
-+			xe_guc_read_stopped(guc) ||
-+			vf_recovery(guc), HZ * 5);
++				 (!exec_queue_pending_enable(primary) &&
++				  !exec_queue_pending_disable(primary)) ||
++				 xe_guc_read_stopped(guc) ||
++				 vf_recovery(guc), HZ * 5);
 +	if (!ret && !vf_recovery(guc)) {
 +		xe_gt_warn(primary->gt, "Pending enable/disable failed to respond on kill, guc_id=%d\n",
-+				primary->guc->id);
++			   primary->guc->id);
 +		xe_gt_reset_async(primary->gt);
 +		xe_sched_tdr_queue_imm(&q->guc->sched);
 +		return;
@@ -90,10 +108,9 @@ index dc09502e6..01f37bdb7 100644
 +		disable_scheduling(primary, true);
 +}
 +
- static void __guc_exec_queue_process_msg_cgp_sync(struct xe_sched_msg *msg,
- 						  bool bound)
- {
-@@ -2040,6 +2072,7 @@ static void __guc_exec_queue_process_msg_cgp_sync(struct xe_sched_msg *msg,
+ #define CLEANUP				1	/* Non-zero values to catch uninitialized msg */
+ #define SET_SCHED_PROPS			2
+ #define SUSPEND				3
  #define RESUME				4
  #define SET_MULTI_QUEUE_PRIORITY	5
  #define CGP_SYNC_MSG			6
@@ -101,7 +118,7 @@ index dc09502e6..01f37bdb7 100644
  #define OPCODE_MASK	0xf
  #define MSG_LOCKED	BIT(8)
  #define MSG_HEAD	BIT(9)
-@@ -2074,6 +2107,9 @@ static void guc_exec_queue_process_msg(struct xe_sched_msg *msg,
+@@ -2106,6 +2140,9 @@ static void guc_exec_queue_process_msg(struct xe_sched_msg *msg,
  	case CGP_SYNC_MSG:
  		__guc_exec_queue_process_msg_cgp_sync(msg, bound);
  		break;
@@ -111,20 +128,19 @@ index dc09502e6..01f37bdb7 100644
  	default:
  		XE_WARN_ON("Unknown message type");
  	}
-@@ -2196,8 +2232,22 @@ static int guc_exec_queue_init(struct xe_exec_queue *q)
+@@ -2228,8 +2265,21 @@ err_free:
  	return err;
  }
  
 +static bool guc_exec_queue_try_add_msg(struct xe_exec_queue *q,
-+   struct xe_sched_msg *msg,
-+   u32 opcode);
++				       struct xe_sched_msg *msg,
++				       u32 opcode);
 +
-+#define STATIC_MSG_CLEANUP 0
-+#define STATIC_MSG_SUSPEND 1
-+#define STATIC_MSG_RESUME  2
-+#define STATIC_MSG_CGP_SYNC   3
-+#define STATIC_MSG_KILL       4
-+
++#define STATIC_MSG_CLEANUP	0
++#define STATIC_MSG_SUSPEND	1
++#define STATIC_MSG_RESUME	2
++#define STATIC_MSG_CGP_SYNC	3
++#define STATIC_MSG_KILL		4
  static void guc_exec_queue_kill(struct xe_exec_queue *q)
  {
 +	struct xe_sched_msg *msg = q->guc->static_msgs + STATIC_MSG_KILL;
@@ -134,20 +150,19 @@ index dc09502e6..01f37bdb7 100644
  	trace_xe_exec_queue_kill(q);
  	set_exec_queue_killed(q);
  	/*
-@@ -2207,6 +2257,24 @@ static void guc_exec_queue_kill(struct xe_exec_queue *q)
+@@ -2239,6 +2289,23 @@ static void guc_exec_queue_kill(struct xe_exec_queue *q)
  	 * stays set until the queue is torn down.
  	 */
  	suspend_wait_wake(q);
 +
-+
 +	/*
-+	* We eagerly send a message to ourselves to disable scheduling, as the
-+	* TDR is serialized (i.e., only one exec queue is processed at a time).
-+	* If an FD is closed with many exec queues, the TDR can be slower than
-+	* the GuC scheduling contexts with invalid page tables, creating a
-+	* cascade of CAT errors and engine resets, which is quite slow. Avoid
-+	* this by immediately disabling scheduling outside of the TDR.
-+	*/
++	 * We eagerly send a message to ourselves to disable scheduling, as the
++	 * TDR is serialized (i.e., only one exec queue is processed at a time).
++	 * If an FD is closed with many exec queues, the TDR can be slower than
++	 * the GuC scheduling contexts with invalid page tables, creating a
++	 * cascade of CAT errors and engine resets, which is quite slow. Avoid
++	 * this by immediately disabling scheduling outside of the TDR.
++	 */
 +	if (!exec_queue_wedged(q)) {
 +		struct xe_gpu_scheduler *sched = &q->guc->sched;
 +
@@ -159,7 +174,7 @@ index dc09502e6..01f37bdb7 100644
  	xe_guc_exec_queue_trigger_cleanup(q);
  }
  
-@@ -2259,10 +2327,6 @@ static bool guc_exec_queue_try_add_msg(struct xe_exec_queue *q,
+@@ -2291,10 +2358,6 @@ static bool guc_exec_queue_try_add_msg(struct xe_exec_queue *q,
  	return true;
  }
  

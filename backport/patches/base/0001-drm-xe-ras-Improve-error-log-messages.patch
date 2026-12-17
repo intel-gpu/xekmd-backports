@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Mallesh Koujalagi <mallesh.koujalagi@intel.com>
+Date: Tue, 15 Dec 2026 17:52:31 +0530
+Subject: [PATCH] drm/xe/ras: Improve error log messages
+
+Currently, "Unknown" is logged for generic SoC internal and
+device memory errors that do not require special handling, which is
+misleading.
+
+Remove "Unknown" from these messages and include the error category
+for device memory errors to help with debugging.
+
+Cc: Riana Tauro <riana.tauro@intel.com>
+Signed-off-by: Mallesh Koujalagi <mallesh.koujalagi@intel.com>
+Reviewed-by: Riana Tauro <riana.tauro@intel.com>
+Link: https://patch.msgid.link/20261215122230.2580833-2-mallesh.koujalagi@intel.com
+Signed-off-by: Riana Tauro <riana.tauro@intel.com>
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+(cherry-picked from commit 81897e81c2de91479ae0df193f63d9cbbaa8e665 linux-next)
+Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
+---
+ drivers/gpu/drm/xe/xe_ras.c | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_ras.c b/drivers/gpu/drm/xe/xe_ras.c
+index 21f3da0ba18d..5522335dfc5a 100644
+--- a/drivers/gpu/drm/xe/xe_ras.c
++++ b/drivers/gpu/drm/xe/xe_ras.c
+@@ -672,7 +672,7 @@ static u8 handle_soc_internal_errors(struct xe_device *xe, struct xe_ras_error_a
+ 	memcpy(&raw_source, source, sizeof(raw_source));
+ 	xe_log_comp(xe, ras_sev_to_cper_sev(arr->counter.common.severity), SOC_INTERNAL,
+ 		    &arr->counter, sizeof(arr->counter),
+-		    "Unknown error detected: 0x%08x\n", raw_source);
++		    "error detected: 0x%08x\n", raw_source);
+ 	return XE_RAS_RECOVERY_ACTION_RESET;
+ }
+ 
+@@ -735,7 +735,7 @@ static u8 handle_device_memory_errors(struct xe_device *xe, struct xe_ras_error_
+ 		break;
+ 	default:
+ 		xe_log_comp(xe, cper_sev, DEVICE_MEMORY, &arr->counter, sizeof(arr->counter),
+-			    "Unknown error detected\n");
++			    "error detected: 0x%08x\n", info->category);
+ 		return XE_RAS_RECOVERY_ACTION_RESET;
+ 	}
+ 
+-- 
+2.43.0
+

@@ -1,0 +1,49 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Harish Chegondi <harish.chegondi@intel.com>
+Date: Thu, 17 Dec 2026 06:44:44 -0800
+Subject: [PATCH] [TEMP] drm/xe/wa: Implement Wa_15019958655
+
+Implement Wa_15019958655 by disabling TDL clock gating for IP 35.11
+
+Signed-off-by: Harish Chegondi <harish.chegondi@intel.com>
+(cherry-picked from https://patchwork.freedesktop.org/patch/781733/?series=182027&rev=1)
+Pravalika Gurram <pravalika.gurram@intel.com>
+---
+ drivers/gpu/drm/xe/regs/xe_gt_regs.h |  1 +
+ drivers/gpu/drm/xe/xe_wa.c           |  8 ++++++++
+ 2 files changed, 9 insertions(+)
+
+diff --git a/drivers/gpu/drm/xe/regs/xe_gt_regs.h b/drivers/gpu/drm/xe/regs/xe_gt_regs.h
+index 367d35558..304a001ce 100644
+--- a/drivers/gpu/drm/xe/regs/xe_gt_regs.h
++++ b/drivers/gpu/drm/xe/regs/xe_gt_regs.h
+@@ -352,6 +352,7 @@
+ 
+ #define SUBSLICE_UNIT_LEVEL_CLKGATE2		XE_REG_MCR(0x9528)
+ #define   CPSSUNIT_CLKGATE_DIS			REG_BIT(9)
++#define   TDLUNIT_CLKGATE_DIS			REG_BIT(0)
+ 
+ #define SSMCGCTL9530				XE_REG_MCR(0x9530)
+ #define   RTFUNIT_CLKGATE_DIS			REG_BIT(18)
+diff --git a/drivers/gpu/drm/xe/xe_wa.c b/drivers/gpu/drm/xe/xe_wa.c
+index 3152c2d04..11a5b636d 100644
+--- a/drivers/gpu/drm/xe/xe_wa.c
++++ b/drivers/gpu/drm/xe/xe_wa.c
+@@ -314,6 +314,14 @@ VISIBLE_IF_KUNIT const struct xe_rtp_table_sr gt_was = XE_RTP_TABLE_SR(
+ 	  XE_RTP_RULES(GRAPHICS_VERSION(3511)),
+ 	  XE_RTP_ACTIONS(WR(DWNSTRM_ACCESS_MODE_GAMREQ_MERTSS, 0xcc))
+ 	},
++
++	/* Xe3p_XPC */
++
++	{ XE_RTP_NAME("15019958655"),
++	  XE_RTP_RULES(GRAPHICS_VERSION(3511)),
++	  XE_RTP_ACTIONS(SET(SUBSLICE_UNIT_LEVEL_CLKGATE2, TDLUNIT_CLKGATE_DIS))
++	},
++
+ );
+ EXPORT_SYMBOL_IF_KUNIT(gt_was);
+ 
+-- 
+2.43.0
+

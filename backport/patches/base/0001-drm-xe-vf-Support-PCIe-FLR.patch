@@ -1,0 +1,133 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Lukasz Laguna <lukasz.laguna@intel.com>
+Date: Fri, 27 Nov 2026 14:02:19 +0100
+Subject: [PATCH] drm/xe/vf: Support PCIe FLR
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+Allow PCIe FLR handling for VFs on discrete platforms.
+
+VF FLR isn't complete when the PCIe FLR finishes. The PF still has to
+sanitize the VF resources: it resets the VF GGTT entries and clears the
+VF LMEM. Once done, it notifies GuC with FLR_FINISH. Until then, GuC
+asks the VF to retry its requests.
+
+Re-initialization after FLR assumes that the FLR has already completed
+and that hardware state and VRAM contents are gone. It restores GGTT
+mappings of kernel BOs and rebuilds the migrate page tables, so if it
+started before the PF finished its cleanup, that cleanup could wipe
+the restored state.
+
+Add an SR-IOV post-FLR step to the reset handler, called before device
+re-initialization. On a VF, it resets the GuC VF state over MMIO until
+GuC accepts the request, which means the PF has completed the VF FLR
+cleanup.
+
+Signed-off-by: Lukasz Laguna <lukasz.laguna@intel.com>
+Reviewed-by: Piotr Piórkowski <piotr.piorkowski@intel.com>
+Link: https://patch.msgid.link/20261127130219.1201179-3-lukasz.laguna@intel.com
+Signed-off-by: Piotr Piórkowski <piotr.piorkowski@intel.com>
+(cherry-picked from commit 7fab1d98f35f70738f54db8712e6548b6f0d56bf linux-next)
+Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
+---
+ drivers/gpu/drm/xe/xe_pci_error.c |  9 ++++++++-
+ drivers/gpu/drm/xe/xe_sriov.c     | 31 +++++++++++++++++++++++++++++++
+ drivers/gpu/drm/xe/xe_sriov.h     |  1 +
+ 3 files changed, 40 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_pci_error.c b/drivers/gpu/drm/xe/xe_pci_error.c
+index fc6ff71d84a0..9b54ae2d392f 100644
+--- a/drivers/gpu/drm/xe/xe_pci_error.c
++++ b/drivers/gpu/drm/xe/xe_pci_error.c
+@@ -16,6 +16,7 @@
+ #include "xe_pm.h"
+ #include "xe_printk.h"
+ #include "xe_ras.h"
++#include "xe_sriov.h"
+ #include "xe_sriov_pf_helpers.h"
+ #include "xe_survivability_mode.h"
+ #include "xe_wa.h"
+@@ -234,7 +235,7 @@ static void xe_pci_error_resume(struct pci_dev *pdev)
+ 
+ static inline bool xe_pci_reset_skip(struct xe_device *xe)
+ {
+-	return !IS_DGFX(xe) || IS_SRIOV_VF(xe) || xe_sriov_pf_num_vfs(xe) || xe->info.probe_display;
++	return !IS_DGFX(xe) || xe_sriov_pf_num_vfs(xe) || xe->info.probe_display;
+ }
+ 
+ static void xe_pci_reset_prepare(struct pci_dev *pdev)
+@@ -293,6 +294,12 @@ static void xe_pci_reset_done(struct pci_dev *pdev)
+ 	/* Unprepare early in case we fail */
+ 	xe->flr_prepared = false;
+ 
++	err = xe_sriov_post_flr(xe);
++	if (err) {
++		xe_err(xe, "PCI reset: SR-IOV post-FLR actions failed\n");
++		goto out;
++	}
++
+ 	/*
+ 	 * We already have the data structures intact, so try to re-initialize the device.
+ 	 * This will be similar to system resume flow, except we'll also need to recreate
+diff --git a/drivers/gpu/drm/xe/xe_sriov.c b/drivers/gpu/drm/xe/xe_sriov.c
+index ec254b950daf..51b683abdb4a 100644
+--- a/drivers/gpu/drm/xe/xe_sriov.c
++++ b/drivers/gpu/drm/xe/xe_sriov.c
+@@ -11,6 +11,7 @@
+ 
+ #include "xe_assert.h"
+ #include "xe_device.h"
++#include "xe_gt_sriov_vf.h"
+ #include "xe_mmio.h"
+ #include "xe_sriov.h"
+ #include "xe_sriov_pf.h"
+@@ -174,3 +175,33 @@ int xe_sriov_init_late(struct xe_device *xe)
+ 
+ 	return 0;
+ }
++
++/**
++ * xe_sriov_post_flr() - Perform SR-IOV specific post-FLR actions.
++ * @xe: the &xe_device
++ *
++ * This function should be called after PCIe FLR, before the device is
++ * re-initialized.
++ *
++ * Return: 0 on success or a negative error code on failure.
++ */
++int xe_sriov_post_flr(struct xe_device *xe)
++{
++	struct xe_gt *gt;
++	int err;
++	u8 id;
++
++	if (IS_SRIOV_VF(xe)) {
++		/*
++		 * Wait for GuC to accept the VF state reset. This indicates that PF
++		 * completed VF FLR cleanups and it's safe to start VF re-initialization.
++		 */
++		for_each_gt(gt, xe, id) {
++			err = xe_gt_sriov_vf_reset(gt);
++			if (err)
++				return err;
++		}
++	}
++
++	return 0;
++}
+diff --git a/drivers/gpu/drm/xe/xe_sriov.h b/drivers/gpu/drm/xe/xe_sriov.h
+index 72e55543c30e..444d1ad74926 100644
+--- a/drivers/gpu/drm/xe/xe_sriov.h
++++ b/drivers/gpu/drm/xe/xe_sriov.h
+@@ -19,6 +19,7 @@ void xe_sriov_probe_early(struct xe_device *xe);
+ void xe_sriov_print_info(struct xe_device *xe, struct drm_printer *p);
+ int xe_sriov_init(struct xe_device *xe);
+ int xe_sriov_init_late(struct xe_device *xe);
++int xe_sriov_post_flr(struct xe_device *xe);
+ 
+ static inline enum xe_sriov_mode xe_device_sriov_mode(const struct xe_device *xe)
+ {
+-- 
+2.43.0
+

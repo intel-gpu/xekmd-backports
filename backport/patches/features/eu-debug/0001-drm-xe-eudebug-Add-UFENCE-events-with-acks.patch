@@ -51,7 +51,7 @@ Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
  10 files changed, 396 insertions(+), 44 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/xe_eudebug.c b/drivers/gpu/drm/xe/xe_eudebug.c
-index e8117eb41..cf5f24a8b 100644
+index 370b35ec1745..e3ba9695f383 100644
 --- a/drivers/gpu/drm/xe/xe_eudebug.c
 +++ b/drivers/gpu/drm/xe/xe_eudebug.c
 @@ -32,6 +32,7 @@
@@ -474,7 +474,7 @@ index e8117eb41..cf5f24a8b 100644
  
  static int discover_client(struct xe_eudebug *d, struct xe_file *xef)
 diff --git a/drivers/gpu/drm/xe/xe_eudebug.h b/drivers/gpu/drm/xe/xe_eudebug.h
-index 9e5d01247..2d42359e6 100644
+index 9e5d012474df..2d42359e6ff2 100644
 --- a/drivers/gpu/drm/xe/xe_eudebug.h
 +++ b/drivers/gpu/drm/xe/xe_eudebug.h
 @@ -16,6 +16,7 @@ struct xe_vm;
@@ -514,7 +514,7 @@ index 9e5d01247..2d42359e6 100644
  #endif /* CONFIG_DRM_XE_EUDEBUG */
  
 diff --git a/drivers/gpu/drm/xe/xe_eudebug_types.h b/drivers/gpu/drm/xe/xe_eudebug_types.h
-index dd81b0650..9a83fb8b7 100644
+index dd81b06501eb..9a83fb8b73a2 100644
 --- a/drivers/gpu/drm/xe/xe_eudebug_types.h
 +++ b/drivers/gpu/drm/xe/xe_eudebug_types.h
 @@ -153,6 +153,14 @@ struct xe_eudebug {
@@ -548,7 +548,7 @@ index dd81b0650..9a83fb8b7 100644
 +
  #endif /* _XE_EUDEBUG_TYPES_H_ */
 diff --git a/drivers/gpu/drm/xe/xe_exec.c b/drivers/gpu/drm/xe/xe_exec.c
-index 7dc9a0a1f..b3586d5d5 100644
+index 7dc9a0a1f569..b3586d5d5914 100644
 --- a/drivers/gpu/drm/xe/xe_exec.c
 +++ b/drivers/gpu/drm/xe/xe_exec.c
 @@ -172,7 +172,7 @@ int xe_exec_ioctl(struct drm_device *dev, void *data, struct drm_file *file)
@@ -561,10 +561,10 @@ index 7dc9a0a1f..b3586d5d5 100644
  					  SYNC_PARSE_FLAG_EXEC |
  					  (xe_vm_in_lr_mode(vm) ?
 diff --git a/drivers/gpu/drm/xe/xe_oa.c b/drivers/gpu/drm/xe/xe_oa.c
-index 3bb8bbef4..8af8812c1 100644
+index 3d6947b11950..8d9cbff02185 100644
 --- a/drivers/gpu/drm/xe/xe_oa.c
 +++ b/drivers/gpu/drm/xe/xe_oa.c
-@@ -1452,7 +1452,8 @@ static int xe_oa_parse_syncs(struct xe_oa *oa,
+@@ -1542,7 +1542,8 @@ static int xe_oa_parse_syncs(struct xe_oa *oa,
  	}
  
  	for (num_syncs = 0; num_syncs < param->num_syncs; num_syncs++) {
@@ -575,7 +575,7 @@ index 3bb8bbef4..8af8812c1 100644
  					  stream->ufence_syncobj,
  					  ++stream->ufence_timeline_value, 0);
 diff --git a/drivers/gpu/drm/xe/xe_sync.c b/drivers/gpu/drm/xe/xe_sync.c
-index 37866768d..8709467dc 100644
+index 06b1c913588a..cf643722ee3f 100644
 --- a/drivers/gpu/drm/xe/xe_sync.c
 +++ b/drivers/gpu/drm/xe/xe_sync.c
 @@ -15,27 +15,18 @@
@@ -675,7 +675,7 @@ index 37866768d..8709467dc 100644
  			if (XE_IOCTL_DBG(xe, IS_ERR(sync->ufence)))
  				return PTR_ERR(sync->ufence);
 diff --git a/drivers/gpu/drm/xe/xe_sync.h b/drivers/gpu/drm/xe/xe_sync.h
-index 6b949194a..624e5a301 100644
+index 6b949194acff..624e5a301866 100644
 --- a/drivers/gpu/drm/xe/xe_sync.h
 +++ b/drivers/gpu/drm/xe/xe_sync.h
 @@ -10,8 +10,12 @@
@@ -708,7 +708,7 @@ index 6b949194a..624e5a301 100644
  
  #endif
 diff --git a/drivers/gpu/drm/xe/xe_sync_types.h b/drivers/gpu/drm/xe/xe_sync_types.h
-index b88f1833e..33a93a0fa 100644
+index b88f1833e28c..33a93a0faa72 100644
 --- a/drivers/gpu/drm/xe/xe_sync_types.h
 +++ b/drivers/gpu/drm/xe/xe_sync_types.h
 @@ -6,13 +6,31 @@
@@ -749,19 +749,19 @@ index b88f1833e..33a93a0fa 100644
  struct xe_sync_entry {
  	struct drm_syncobj *syncobj;
 diff --git a/drivers/gpu/drm/xe/xe_vm.c b/drivers/gpu/drm/xe/xe_vm.c
-index 94574a382..1dfaabee9 100644
+index 572caa571f23..ef82724d187b 100644
 --- a/drivers/gpu/drm/xe/xe_vm.c
 +++ b/drivers/gpu/drm/xe/xe_vm.c
-@@ -4169,7 +4169,7 @@ int xe_vm_bind_ioctl(struct drm_device *dev, void *data, struct drm_file *file)
+@@ -4136,7 +4136,7 @@ int xe_vm_bind_ioctl(struct drm_device *dev, void *data, struct drm_file *file)
  	for (num_syncs = 0; num_syncs < args->num_syncs; num_syncs++) {
- 		struct xe_exec_queue *__q = q ?: vm->q[0];
+ 		struct xe_exec_queue *__q = q ?: vm->q;
  
 -		err = xe_sync_entry_parse(xe, xef, &syncs[num_syncs],
 +		err = xe_sync_entry_parse(xe, xef, vm, &syncs[num_syncs],
  					  &syncs_user[num_syncs],
  					  __q->ufence_syncobj,
  					  ++__q->ufence_timeline_value,
-@@ -4194,6 +4194,8 @@ int xe_vm_bind_ioctl(struct drm_device *dev, void *data, struct drm_file *file)
+@@ -4161,6 +4161,8 @@ int xe_vm_bind_ioctl(struct drm_device *dev, void *data, struct drm_file *file)
  		goto free_syncs;
  	}
  
@@ -770,7 +770,7 @@ index 94574a382..1dfaabee9 100644
  	xe_vma_ops_init(&vops, vm, q, syncs, num_syncs);
  	if (args->num_binds > 1)
  		vops.flags |= XE_VMA_OPS_ARRAY_OF_BINDS;
-@@ -4257,10 +4259,11 @@ int xe_vm_bind_ioctl(struct drm_device *dev, void *data, struct drm_file *file)
+@@ -4224,10 +4226,11 @@ int xe_vm_bind_ioctl(struct drm_device *dev, void *data, struct drm_file *file)
  		dma_fence_put(fence);
  
  unwind_ops:
@@ -786,7 +786,7 @@ index 94574a382..1dfaabee9 100644
  	xe_vma_ops_fini(&vops);
  	for (i = args->num_binds - 1; i >= 0; --i)
 diff --git a/include/uapi/drm/xe_drm_eudebug.h b/include/uapi/drm/xe_drm_eudebug.h
-index 505529bc1..d597648ec 100644
+index 505529bc1140..d597648ec6cb 100644
 --- a/include/uapi/drm/xe_drm_eudebug.h
 +++ b/include/uapi/drm/xe_drm_eudebug.h
 @@ -19,6 +19,7 @@ extern "C" {

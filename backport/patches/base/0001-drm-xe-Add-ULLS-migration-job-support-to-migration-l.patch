@@ -1,0 +1,502 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Matthew Brost <matthew.brost@intel.com>
+Date: Fri, 25 Sep 2026 13:15:21 -0700
+Subject: [PATCH] drm/xe: Add ULLS migration job support to migration layer
+
+Add function to enter ULLS mode for migration job and delayed worker to
+exit (power saving). ULLS mode expected to entered upon page fault or
+SVM prefetch. ULLS mode exit delay is currently set to 5ms.
+
+ULLS mode only support on DGFX and USM platforms where a hardware engine
+is reserved for migrations jobs. When in ULLS mode, set several flags on
+migration jobs so submission backend / ring ops can properly submit in
+ULLS mode.
+
+Upon ULLS mode enter, send a job trigger waiting a semphore pipling
+initial GuC / HW conetxt switch.
+
+Upon ULLS mode exit, send a job to trigger that current ULLS
+semaphore so the ring can be taken off the hardware.
+
+Signed-off-by: Matthew Brost <matthew.brost@intel.com>
+Reviewed-by: Maarten Lankhorst <dev@lankhorst.se>
+Link: https://patch.msgid.link/20260925201526.1355279-20-matthew.brost@intel.com
+(cherry-picked from commit 8ab0d5ca31caca5ed90621fa4af6cb26d8ea8378 linux-next)
+Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
+---
+ drivers/gpu/drm/xe/xe_exec_queue.c      |   5 +-
+ drivers/gpu/drm/xe/xe_exec_queue.h      |   2 +-
+ drivers/gpu/drm/xe/xe_migrate.c         | 198 ++++++++++++++++++++++--
+ drivers/gpu/drm/xe/xe_migrate.h         |   2 +
+ drivers/gpu/drm/xe/xe_pt.c              |   2 +-
+ drivers/gpu/drm/xe/xe_sched_job.h       |  56 +++++++
+ drivers/gpu/drm/xe/xe_sched_job_types.h |  19 +++
+ drivers/gpu/drm/xe/xe_vm.c              |   2 +-
+ 8 files changed, 265 insertions(+), 21 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_exec_queue.c b/drivers/gpu/drm/xe/xe_exec_queue.c
+index 6e7e0d27136a..8ab9ee88694c 100644
+--- a/drivers/gpu/drm/xe/xe_exec_queue.c
++++ b/drivers/gpu/drm/xe/xe_exec_queue.c
+@@ -1543,6 +1543,7 @@ bool xe_exec_queue_is_lr(struct xe_exec_queue *q)
+ /**
+  * xe_exec_queue_is_idle() - Whether an exec_queue is idle.
+  * @q: The exec_queue
++ * @extra_jobs: Extra jobs on the queue
+  *
+  * FIXME: Need to determine what to use as the short-lived
+  * timeline lock for the exec_queues, so that the return value
+@@ -1554,9 +1555,9 @@ bool xe_exec_queue_is_lr(struct xe_exec_queue *q)
+  *
+  * Return: True if the exec_queue is idle, false otherwise.
+  */
+-bool xe_exec_queue_is_idle(struct xe_exec_queue *q)
++bool xe_exec_queue_is_idle(struct xe_exec_queue *q, int extra_jobs)
+ {
+-	return !atomic_read(&q->job_cnt);
++	return !(atomic_read(&q->job_cnt) - extra_jobs);
+ }
+ 
+ /**
+diff --git a/drivers/gpu/drm/xe/xe_exec_queue.h b/drivers/gpu/drm/xe/xe_exec_queue.h
+index b02a390ba989..e8963f85cabd 100644
+--- a/drivers/gpu/drm/xe/xe_exec_queue.h
++++ b/drivers/gpu/drm/xe/xe_exec_queue.h
+@@ -116,7 +116,7 @@ static inline struct xe_exec_queue *xe_exec_queue_multi_queue_primary(struct xe_
+ 
+ bool xe_exec_queue_is_lr(struct xe_exec_queue *q);
+ 
+-bool xe_exec_queue_is_idle(struct xe_exec_queue *q);
++bool xe_exec_queue_is_idle(struct xe_exec_queue *q, int extra_jobs);
+ 
+ void xe_exec_queue_kill(struct xe_exec_queue *q);
+ 
+diff --git a/drivers/gpu/drm/xe/xe_migrate.c b/drivers/gpu/drm/xe/xe_migrate.c
+index 1ab4ff9c28af..9677a32adfed 100644
+--- a/drivers/gpu/drm/xe/xe_migrate.c
++++ b/drivers/gpu/drm/xe/xe_migrate.c
+@@ -8,6 +8,7 @@
+ #include <linux/bitfield.h>
+ #include <linux/sizes.h>
+ 
++#include <drm/drm_drv.h>
+ #include <drm/drm_managed.h>
+ #include <drm/drm_pagemap.h>
+ #include <drm/ttm/ttm_tt.h>
+@@ -32,6 +33,7 @@
+ #include "xe_mem_pool.h"
+ #include "xe_mocs.h"
+ #include "xe_pat.h"
++#include "xe_pm.h"
+ #include "xe_printk.h"
+ #include "xe_pt.h"
+ #include "xe_res_cursor.h"
+@@ -79,6 +81,14 @@ struct xe_migrate {
+ 	struct dma_fence *fence;
+ 	/** @min_chunk_size: For dgfx, Minimum chunk size */
+ 	u64 min_chunk_size;
++	/** @ulls: ULLS support */
++	struct {
++		/** @ulls.enabled: ULLS is enabled, protected by job_mutex */
++		bool enabled;
++#define ULLS_EXIT_JIFFIES	msecs_to_jiffies(5)
++		/** @ulls.exit_work: ULLS exit worker */
++		struct delayed_work exit_work;
++	} ulls;
+ };
+ 
+ #define MAX_PREEMPTDISABLE_TRANSFER SZ_8M /* Around 1ms. */
+@@ -97,9 +107,30 @@ struct xe_migrate {
+  */
+ #define MAX_PTE_PER_SDI 0x1FEU
+ 
++static bool xe_migrate_ulls_enabled(struct xe_migrate *m)
++{
++	lockdep_assert_held(&m->job_mutex);
++	return m->ulls.enabled;
++}
++
++static void xe_migrate_ulls_toggle_enable(struct xe_migrate *m, bool enabled)
++{
++	lockdep_assert_held(&m->job_mutex);
++	m->ulls.enabled = enabled;
++}
++
+ static void xe_migrate_fini(void *arg)
+ {
+ 	struct xe_migrate *m = arg;
++	struct xe_device *xe = tile_to_xe(m->tile);
++
++	disable_delayed_work_sync(&m->ulls.exit_work);
++	scoped_guard(mutex, &m->job_mutex) {
++		if (xe_migrate_ulls_enabled(m)) {
++			xe_pm_runtime_put(xe);
++			xe_migrate_ulls_toggle_enable(m, false);
++		}
++	}
+ 
+ 	xe_vm_lock(m->q->vm, false);
+ 	xe_bo_unpin(m->pt_bo);
+@@ -450,6 +481,150 @@ static int xe_migrate_lock_prepare_vm(struct xe_tile *tile, struct xe_migrate *m
+ 	return err;
+ }
+ 
++static struct dma_fence *__xe_migrate_job_push(struct xe_migrate *m,
++					       struct xe_sched_job *job,
++					       enum xe_ulls_state ulls)
++{
++	struct dma_fence *fence;
++
++	lockdep_assert_held(&m->job_mutex);
++	xe_tile_assert(m->tile, m->q == job->q);
++
++	job->ulls = ulls;
++	xe_sched_job_arm(job);
++	fence = dma_fence_get(&job->drm.s_fence->finished);
++	xe_sched_job_push(job);
++
++	return fence;
++}
++
++/*
++ * Arm and push a migration job, tagging it as a ULLS job and deferring the
++ * ULLS exit while ULLS mode is active.
++ *
++ * Returns a reference to the job's finished fence.
++ */
++static struct dma_fence *xe_migrate_job_push(struct xe_migrate *m,
++					     struct xe_sched_job *job)
++{
++	enum xe_ulls_state ulls = ULLS_NONE;
++
++	lockdep_assert_held(&m->job_mutex);
++
++	if (xe_migrate_ulls_enabled(m)) {
++		ulls = ULLS_ACTIVE;
++		mod_delayed_work(system_percpu_wq, &m->ulls.exit_work,
++				 ULLS_EXIT_JIFFIES);
++	}
++
++	return __xe_migrate_job_push(m, job, ulls);
++}
++
++/**
++ * xe_migrate_ulls_enter() - Enter ULLS mode
++ * @m: The migration context.
++ *
++ * If DGFX, enter ULLS mode bypassing GuC / HW context switches by utilizing
++ * semaphore and continuously running batches.
++ */
++void xe_migrate_ulls_enter(struct xe_migrate *m)
++{
++	struct xe_device *xe = tile_to_xe(m->tile);
++	struct xe_sched_job *job = NULL;
++	u64 batch_addr[2] = { 0, 0 };
++	bool alloc = false;
++
++	xe_assert(xe, xe->info.has_usm);
++
++	if (!IS_DGFX(xe))
++		return;
++
++job_alloc:
++	if (alloc) {
++		/*
++		 * Must be done outside job_mutex as that lock is tainted with
++		 * reclaim.
++		 */
++		job = xe_sched_job_create(m->q, batch_addr);
++		if (WARN_ON_ONCE(IS_ERR(job)))
++			return;		/* Not fatal */
++	}
++
++	mutex_lock(&m->job_mutex);
++	if (!xe_migrate_ulls_enabled(m)) {
++		struct dma_fence *fence;
++
++		if (!job) {
++			alloc = true;
++			mutex_unlock(&m->job_mutex);
++			goto job_alloc;
++		}
++
++		/* Pairs with PM put on ULLS exit */
++		xe_pm_runtime_get_noresume(xe);
++
++		xe_sched_job_get(job);
++		fence = __xe_migrate_job_push(m, job, ULLS_ENTER);
++		dma_fence_put(fence);
++
++		xe_dbg(xe, "Migrate ULLS mode enter");
++		xe_migrate_ulls_toggle_enable(m, true);
++	}
++	if (job)
++		xe_sched_job_put(job);
++	if (xe_migrate_ulls_enabled(m))
++		mod_delayed_work(system_percpu_wq, &m->ulls.exit_work,
++				 ULLS_EXIT_JIFFIES);
++	mutex_unlock(&m->job_mutex);
++}
++
++static void xe_migrate_ulls_exit(struct work_struct *work)
++{
++	struct xe_migrate *m = container_of(work, struct xe_migrate,
++					    ulls.exit_work.work);
++	struct xe_device *xe = tile_to_xe(m->tile);
++	struct xe_sched_job *job = NULL;
++	struct dma_fence *fence = NULL;
++	u64 batch_addr[2] = { 0, 0 };
++	int idx;
++
++	xe_assert(xe, m->ulls.enabled);
++
++	if (!drm_dev_enter(&xe->drm, &idx))
++		return;
++
++	/*
++	 * Must be done outside job_mutex as that lock is tainted with
++	 * reclaim and must be done holding a pm ref.
++	 */
++	job = xe_sched_job_create(m->q, batch_addr);
++	if (WARN_ON_ONCE(IS_ERR(job))) {
++		drm_dev_exit(idx);
++		mod_delayed_work(system_percpu_wq, &m->ulls.exit_work,
++				 ULLS_EXIT_JIFFIES);
++		return;		/* Not fatal */
++	}
++
++	scoped_guard(mutex, &m->job_mutex) {
++		if (xe_exec_queue_is_idle(m->q, 1)) {
++			fence = __xe_migrate_job_push(m, job, ULLS_EXIT);
++			dma_fence_put(fence);
++
++			xe_pm_runtime_put(xe);	/* Pairs with PM get in enter */
++			xe_migrate_ulls_toggle_enable(m, false);
++			cancel_delayed_work(&m->ulls.exit_work);
++
++			xe_dbg(xe, "Migrate ULLS mode exit");
++		} else {
++			xe_sched_job_put(job);
++			mod_delayed_work(system_percpu_wq, &m->ulls.exit_work,
++					 ULLS_EXIT_JIFFIES);
++		}
++	}
++
++	drm_dev_exit(idx);
++}
++
+ /**
+  * xe_migrate_init() - Initialize a migrate context
+  * @m: The migration context
+@@ -508,6 +683,8 @@ int xe_migrate_init(struct xe_migrate *m)
+ 	might_lock(&m->job_mutex);
+ 	fs_reclaim_release(GFP_KERNEL);
+ 
++	INIT_DELAYED_WORK(&m->ulls.exit_work, xe_migrate_ulls_exit);
++
+ 	err = devm_add_action_or_reset(xe->drm.dev, xe_migrate_fini, m);
+ 	if (err)
+ 		return err;
+@@ -1042,10 +1219,8 @@ static struct dma_fence *__xe_migrate_copy(struct xe_migrate *m,
+ 		}
+ 
+ 		mutex_lock(&m->job_mutex);
+-		xe_sched_job_arm(job);
+ 		dma_fence_put(fence);
+-		fence = dma_fence_get(&job->drm.s_fence->finished);
+-		xe_sched_job_push(job);
++		fence = xe_migrate_job_push(m, job);
+ 
+ 		xe_migrate_fence_set(m, fence);
+ 
+@@ -1472,10 +1647,8 @@ struct dma_fence *xe_migrate_vram_copy_chunk(struct xe_bo *vram_bo, u64 vram_off
+ 						     DMA_RESV_USAGE_BOOKKEEP));
+ 
+ 		scoped_guard(mutex, &m->job_mutex) {
+-			xe_sched_job_arm(job);
+ 			dma_fence_put(fence);
+-			fence = dma_fence_get(&job->drm.s_fence->finished);
+-			xe_sched_job_push(job);
++			fence = xe_migrate_job_push(m, job);
+ 
+ 			xe_migrate_fence_set(m, fence);
+ 		}
+@@ -1708,10 +1881,8 @@ struct dma_fence *xe_migrate_clear(struct xe_migrate *m,
+ 		}
+ 
+ 		mutex_lock(&m->job_mutex);
+-		xe_sched_job_arm(job);
+ 		dma_fence_put(fence);
+-		fence = dma_fence_get(&job->drm.s_fence->finished);
+-		xe_sched_job_push(job);
++		fence = xe_migrate_job_push(m, job);
+ 
+ 		xe_migrate_fence_set(m, fence);
+ 
+@@ -2079,9 +2250,7 @@ static struct dma_fence *xe_migrate_vram(struct xe_migrate *m,
+ 	}
+ 
+ 	scoped_guard(mutex, &m->job_mutex) {
+-		xe_sched_job_arm(job);
+-		fence = dma_fence_get(&job->drm.s_fence->finished);
+-		xe_sched_job_push(job);
++		fence = xe_migrate_job_push(m, job);
+ 
+ 		xe_migrate_fence_set(m, fence);
+ 	}
+@@ -2448,10 +2617,7 @@ int xe_migrate_debug_ccs_overlap(struct xe_migrate *m,
+ 		xe_sched_job_add_migrate_flush(job, MI_FLUSH_DW_CCS);
+ 
+ 		mutex_lock(&m->job_mutex);
+-		xe_sched_job_arm(job);
+-
+-		fence = dma_fence_get(&job->drm.s_fence->finished);
+-		xe_sched_job_push(job);
++		fence = xe_migrate_job_push(m, job);
+ 		mutex_unlock(&m->job_mutex);
+ 
+ 		dma_fence_wait(fence, false);
+diff --git a/drivers/gpu/drm/xe/xe_migrate.h b/drivers/gpu/drm/xe/xe_migrate.h
+index fa381ec36ef1..2e8be10fdb71 100644
+--- a/drivers/gpu/drm/xe/xe_migrate.h
++++ b/drivers/gpu/drm/xe/xe_migrate.h
+@@ -97,4 +97,6 @@ int xe_migrate_debug_ccs_overlap(struct xe_migrate *m,
+ 				 bool write_to_ccs);
+ #endif
+ 
++void xe_migrate_ulls_enter(struct xe_migrate *m);
++
+ #endif
+diff --git a/drivers/gpu/drm/xe/xe_pt.c b/drivers/gpu/drm/xe/xe_pt.c
+index 9615a7417b70..a0ee78d3c687 100644
+--- a/drivers/gpu/drm/xe/xe_pt.c
++++ b/drivers/gpu/drm/xe/xe_pt.c
+@@ -1418,7 +1418,7 @@ static int xe_pt_vm_dependencies(struct xe_sched_job *job,
+ 	if (!job && !no_in_syncs(vops->syncs, vops->num_syncs))
+ 		return -ETIME;
+ 
+-	if (!job && !xe_exec_queue_is_idle(vops->q))
++	if (!job && !xe_exec_queue_is_idle(vops->q, 0))
+ 		return -ETIME;
+ 
+ 	if (vops->flags & (XE_VMA_OPS_FLAG_WAIT_VM_BOOKKEEP |
+diff --git a/drivers/gpu/drm/xe/xe_sched_job.h b/drivers/gpu/drm/xe/xe_sched_job.h
+index 1c1cb44216c3..bbf5e3864ba3 100644
+--- a/drivers/gpu/drm/xe/xe_sched_job.h
++++ b/drivers/gpu/drm/xe/xe_sched_job.h
+@@ -83,6 +83,62 @@ xe_sched_job_add_migrate_flush(struct xe_sched_job *job, u32 flags)
+ 	job->migrate_flush_flags = flags;
+ }
+ 
++/**
++ * xe_sched_job_is_ulls() - Is a ULLS job
++ * @job: Xe schedule job object
++ *
++ * Return: True if @job is submitted as part of a ULLS sequence, False
++ * otherwise.
++ */
++static inline bool xe_sched_job_is_ulls(struct xe_sched_job *job)
++{
++	return job->ulls != ULLS_NONE;
++}
++
++/**
++ * xe_sched_job_ulls_has_batch() - Does a job carry batch buffers
++ * @job: Xe schedule job object
++ *
++ * The ULLS jobs which enter and exit ULLS mode exist only to move the
++ * migration context on and off the hardware, and carry no batch buffers.
++ *
++ * Return: True if @job carries batch buffers, False otherwise.
++ */
++static inline bool xe_sched_job_ulls_has_batch(struct xe_sched_job *job)
++{
++	return job->ulls == ULLS_NONE || job->ulls == ULLS_ACTIVE;
++}
++
++/**
++ * xe_sched_job_ulls_parks() - Does a job park the engine for its successor
++ * @job: Xe schedule job object
++ *
++ * A ULLS job which is not the last one emits a postamble, parking the engine
++ * on its successor's semaphore and publishing that successor's ring tail.
++ *
++ * Return: True if @job emits a ULLS postamble, False otherwise.
++ */
++static inline bool xe_sched_job_ulls_parks(struct xe_sched_job *job)
++{
++	return job->ulls == ULLS_ENTER || job->ulls == ULLS_ACTIVE;
++}
++
++/**
++ * xe_sched_job_ulls_is_chained() - Has a job's predecessor already published it
++ * @job: Xe schedule job object
++ *
++ * A ULLS job which is not the first one has had its ring tail published by its
++ * predecessor's postamble, which also left the engine parked on this job's
++ * semaphore. Submitting it is a semaphore write alone - no H2G and no ring
++ * tail write.
++ *
++ * Return: True if @job was published by its predecessor, False otherwise.
++ */
++static inline bool xe_sched_job_ulls_is_chained(struct xe_sched_job *job)
++{
++	return job->ulls == ULLS_ACTIVE || job->ulls == ULLS_EXIT;
++}
++
+ bool xe_sched_job_is_migration(struct xe_exec_queue *q);
+ 
+ struct xe_sched_job_snapshot *xe_sched_job_snapshot_capture(struct xe_sched_job *job);
+diff --git a/drivers/gpu/drm/xe/xe_sched_job_types.h b/drivers/gpu/drm/xe/xe_sched_job_types.h
+index 9f527ac6df3e..c8cdbe68843f 100644
+--- a/drivers/gpu/drm/xe/xe_sched_job_types.h
++++ b/drivers/gpu/drm/xe/xe_sched_job_types.h
+@@ -49,6 +49,23 @@ struct xe_job_ptrs {
+ 	u32 head;
+ };
+ 
++/**
++ * enum xe_ulls_state - ULLS state of a migration job
++ *
++ * Describes where a job sits in a ULLS (Ultra Low Latency Submission)
++ * sequence. See the ULLS documentation in xe_migrate.c.
++ */
++enum xe_ulls_state {
++	/** @ULLS_NONE: Not a ULLS job */
++	ULLS_NONE = 0,
++	/** @ULLS_ENTER: Job which enters ULLS mode */
++	ULLS_ENTER,
++	/** @ULLS_ACTIVE: Job submitted while in ULLS mode */
++	ULLS_ACTIVE,
++	/** @ULLS_EXIT: Job which exits ULLS mode */
++	ULLS_EXIT,
++};
++
+ /**
+  * struct xe_sched_job - Xe schedule job (batch buffer tracking)
+  */
+@@ -79,6 +96,8 @@ struct xe_sched_job {
+ 	u32 migrate_flush_flags;
+ 	/** @sample_timestamp: Sampling of job timestamp in TDR */
+ 	u64 sample_timestamp;
++	/** @ulls: ULLS state of this job */
++	enum xe_ulls_state ulls;
+ 	/** @ring_ops_flush_tlb: The ring ops need to flush TLB before payload. */
+ 	bool ring_ops_flush_tlb;
+ 	/** @ring_ops_force_reset: The ring ops need to trigger a reset before payload. */
+diff --git a/drivers/gpu/drm/xe/xe_vm.c b/drivers/gpu/drm/xe/xe_vm.c
+index 2100a22619fa..7dfda6548ccb 100644
+--- a/drivers/gpu/drm/xe/xe_vm.c
++++ b/drivers/gpu/drm/xe/xe_vm.c
+@@ -150,7 +150,7 @@ static bool xe_vm_is_idle(struct xe_vm *vm)
+ 
+ 	xe_vm_assert_held(vm);
+ 	list_for_each_entry(q, &vm->preempt.exec_queues, lr.link) {
+-		if (!xe_exec_queue_is_idle(q))
++		if (!xe_exec_queue_is_idle(q, 0))
+ 			return false;
+ 	}
+ 
+-- 
+2.43.0
+

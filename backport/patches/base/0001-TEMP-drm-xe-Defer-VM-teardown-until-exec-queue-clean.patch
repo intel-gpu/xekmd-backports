@@ -47,13 +47,13 @@ Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
 ---
  drivers/gpu/drm/xe/xe_device.c     |  20 +++-
  drivers/gpu/drm/xe/xe_exec_queue.c |  22 ++--
- drivers/gpu/drm/xe/xe_vm.c         | 176 +++++++++++++++++++++++++----
+ drivers/gpu/drm/xe/xe_vm.c         | 162 ++++++++++++++++++++++++++---
  drivers/gpu/drm/xe/xe_vm.h         |   5 +
  drivers/gpu/drm/xe/xe_vm_types.h   |  15 +++
- 5 files changed, 209 insertions(+), 29 deletions(-)
+ 5 files changed, 201 insertions(+), 23 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/xe_device.c b/drivers/gpu/drm/xe/xe_device.c
-index 87a704cd1..bdf98f94b 100644
+index b17eb7e39..c87165b2e 100644
 --- a/drivers/gpu/drm/xe/xe_device.c
 +++ b/drivers/gpu/drm/xe/xe_device.c
 @@ -8,6 +8,7 @@
@@ -64,7 +64,7 @@ index 87a704cd1..bdf98f94b 100644
  #include <linux/units.h>
  
  #include <drm/drm_client.h>
-@@ -176,6 +177,8 @@ static void xe_file_close(struct drm_device *dev, struct drm_file *file)
+@@ -178,6 +179,8 @@ static void xe_file_close(struct drm_device *dev, struct drm_file *file)
  	struct xe_file *xef = file->driver_priv;
  	struct xe_vm *vm;
  	struct xe_exec_queue *q;
@@ -73,7 +73,7 @@ index 87a704cd1..bdf98f94b 100644
  	unsigned long idx;
  
  	guard(xe_pm_runtime)(xe);
-@@ -203,8 +206,23 @@ static void xe_file_close(struct drm_device *dev, struct drm_file *file)
+@@ -205,8 +208,23 @@ static void xe_file_close(struct drm_device *dev, struct drm_file *file)
  		xe_exec_queue_put(q);
  	}
  
@@ -99,10 +99,10 @@ index 87a704cd1..bdf98f94b 100644
  	xe_file_put(xef);
  }
 diff --git a/drivers/gpu/drm/xe/xe_exec_queue.c b/drivers/gpu/drm/xe/xe_exec_queue.c
-index 6d6453f2d..6f1bc5e96 100644
+index 07a270771..8d94aec09 100644
 --- a/drivers/gpu/drm/xe/xe_exec_queue.c
 +++ b/drivers/gpu/drm/xe/xe_exec_queue.c
-@@ -156,9 +156,16 @@ static void __xe_exec_queue_free(struct xe_exec_queue *q)
+@@ -157,9 +157,16 @@ static void __xe_exec_queue_free(struct xe_exec_queue *q)
  
  	if (q->vm) {
  		xe_vm_remove_exec_queue(q->vm, q);
@@ -119,7 +119,7 @@ index 6d6453f2d..6f1bc5e96 100644
  	if (q->xef)
  		xe_file_put(q->xef);
  
-@@ -252,8 +259,12 @@ static struct xe_exec_queue *__xe_exec_queue_alloc(struct xe_device *xe,
+@@ -255,8 +262,12 @@ static struct xe_exec_queue *__xe_exec_queue_alloc(struct xe_device *xe,
  		}
  	}
  
@@ -133,7 +133,7 @@ index 6d6453f2d..6f1bc5e96 100644
  
  	if (extensions) {
  		/*
-@@ -627,8 +638,10 @@ struct xe_exec_queue *xe_exec_queue_create_bind(struct xe_device *xe,
+@@ -668,8 +679,10 @@ struct xe_exec_queue *xe_exec_queue_create_bind(struct xe_device *xe,
  			return ERR_PTR(err);
  		}
  
@@ -145,9 +145,9 @@ index 6d6453f2d..6f1bc5e96 100644
  	}
  
  	return q;
-@@ -667,11 +680,6 @@ void xe_exec_queue_destroy(struct kref *ref)
- 			xe_exec_queue_put(eq);
- 	}
+@@ -701,11 +714,6 @@ void xe_exec_queue_destroy(struct kref *ref)
+ 	for_each_tlb_inval(q, i)
+ 		xe_exec_queue_tlb_inval_last_fence_put_unlocked(q, i);
  
 -	if (q->user_vm) {
 -		xe_vm_put(q->user_vm);
@@ -158,10 +158,10 @@ index 6d6453f2d..6f1bc5e96 100644
  }
  
 diff --git a/drivers/gpu/drm/xe/xe_vm.c b/drivers/gpu/drm/xe/xe_vm.c
-index 0099212c6..948d2ee6f 100644
+index dade68e4a..76488c3ac 100644
 --- a/drivers/gpu/drm/xe/xe_vm.c
 +++ b/drivers/gpu/drm/xe/xe_vm.c
-@@ -1729,6 +1729,7 @@ static const struct xe_pt_ops xelp_pt_ops = {
+@@ -1780,6 +1780,7 @@ static const struct xe_pt_ops xelp_pt_ops = {
  	.pde_encode_bo = xelp_pde_encode_bo,
  };
  
@@ -169,7 +169,7 @@ index 0099212c6..948d2ee6f 100644
  static void vm_destroy_work_func(struct work_struct *w);
  
  /**
-@@ -1872,6 +1873,10 @@ struct xe_vm *xe_vm_create(struct xe_device *xe, u32 flags, struct xe_file *xef)
+@@ -1923,6 +1924,10 @@ struct xe_vm *xe_vm_create(struct xe_device *xe, u32 flags, struct xe_file *xef)
  	ttm_lru_bulk_move_init(&vm->lru_bulk_move);
  
  	INIT_WORK(&vm->destroy_work, vm_destroy_work_func);
@@ -180,34 +180,28 @@ index 0099212c6..948d2ee6f 100644
  
  	INIT_LIST_HEAD(&vm->preempt.exec_queues);
  	for (id = 0; id < XE_MAX_TILES_PER_DEVICE * XE_MAX_GT_PER_TILE; ++id)
-@@ -2121,25 +2126,7 @@ void xe_vm_close_and_put(struct xe_vm *vm)
+@@ -2168,19 +2173,7 @@ void xe_vm_close_and_put(struct xe_vm *vm)
  	if (xe_vm_in_fault_mode(vm))
  		xe_svm_close(vm);
  
--	down_write(&vm->lock);
--	for_each_tile(tile, xe, id) {
--		if (vm->q[id]) {
--			int i;
+-	if (vm->q) {
+-		int i;
 -
--			xe_exec_queue_last_fence_put(vm->q[id], vm);
--			for_each_tlb_inval(i)
--				xe_exec_queue_tlb_inval_last_fence_put(vm->q[id], vm, i);
--		}
--	}
--	up_write(&vm->lock);
+-		down_write(&vm->lock);
+-		xe_exec_queue_last_fence_put(vm->q, vm);
+-		for_each_tlb_inval(vm->q, i)
+-			xe_exec_queue_tlb_inval_last_fence_put(vm->q, vm, i);
+-		up_write(&vm->lock);
 -
--	for_each_tile(tile, xe, id) {
--		if (vm->q[id]) {
--			xe_exec_queue_kill(vm->q[id]);
--			xe_exec_queue_put(vm->q[id]);
--			vm->q[id] = NULL;
--		}
+-		xe_exec_queue_kill(vm->q);
+-		xe_exec_queue_put(vm->q);
+-		vm->q = NULL;
 -	}
 +	xe_vm_kill_bind_queues(vm);
  
  	down_write(&vm->lock);
  	xe_vm_lock(vm, false);
-@@ -2208,6 +2195,149 @@ void xe_vm_close_and_put(struct xe_vm *vm)
+@@ -2248,6 +2241,141 @@ void xe_vm_close_and_put(struct xe_vm *vm)
  	xe_vm_put(vm);
  }
  
@@ -245,30 +239,22 @@ index 0099212c6..948d2ee6f 100644
 + */
 +void xe_vm_kill_bind_queues(struct xe_vm *vm)
 +{
-+	struct xe_exec_queue *queues[XE_MAX_TILES_PER_DEVICE] = {};
-+	struct xe_device *xe = vm->xe;
-+	struct xe_tile *tile;
-+	u8 id;
-+	int index;
++	struct xe_exec_queue *q;
++	int i;
 +
 +	down_write(&vm->lock);
-+	for_each_tile(tile, xe, id) {
-+		queues[id] = vm->q[id];
-+		vm->q[id] = NULL;
-+		if (!queues[id])
-+			continue;
-+
-+		xe_exec_queue_last_fence_put(queues[id], vm);
-+		for_each_tlb_inval(index)
-+			xe_exec_queue_tlb_inval_last_fence_put(queues[id], vm, index);
++	q = vm->q;
++	vm->q = NULL;
++	if (q) {
++		xe_exec_queue_last_fence_put(q, vm);
++		for_each_tlb_inval(q, i)
++			xe_exec_queue_tlb_inval_last_fence_put(q, vm, i);
 +	}
 +	up_write(&vm->lock);
 +
-+	for_each_tile(tile, xe, id) {
-+		if (queues[id]) {
-+			xe_exec_queue_kill(queues[id]);
-+			xe_exec_queue_put(queues[id]);
-+		}
++	if (q) {
++		xe_exec_queue_kill(q);
++		xe_exec_queue_put(q);
 +	}
 +}
 +
@@ -357,7 +343,7 @@ index 0099212c6..948d2ee6f 100644
  static void vm_destroy_work_func(struct work_struct *w)
  {
  	struct xe_vm *vm =
-@@ -2260,7 +2390,7 @@ static void xe_vm_free(struct drm_gpuvm *gpuvm)
+@@ -2300,7 +2428,7 @@ static void xe_vm_free(struct drm_gpuvm *gpuvm)
  	 * drm_gpuvm keeps at least one device reference at this
  	 * point so xe->destroy_wq must still be alive.
  	 */
@@ -366,7 +352,7 @@ index 0099212c6..948d2ee6f 100644
  }
  
  struct xe_vm *xe_vm_lookup(struct xe_file *xef, u32 id)
-@@ -2409,7 +2539,11 @@ int xe_vm_destroy_ioctl(struct drm_device *dev, void *data,
+@@ -2449,7 +2577,11 @@ int xe_vm_destroy_ioctl(struct drm_device *dev, void *data,
  	if (!err) {
  		prelim_xe_eudebug_vm_destroy(xef, vm);
  		xe_vm_close_start(vm);
@@ -380,7 +366,7 @@ index 0099212c6..948d2ee6f 100644
  
  	return err;
 diff --git a/drivers/gpu/drm/xe/xe_vm.h b/drivers/gpu/drm/xe/xe_vm.h
-index d86087814..d6e0e4c96 100644
+index fa9b75d5f..6556b4382 100644
 --- a/drivers/gpu/drm/xe/xe_vm.h
 +++ b/drivers/gpu/drm/xe/xe_vm.h
 @@ -221,6 +221,11 @@ int xe_vm_get_property_ioctl(struct drm_device *dev, void *data,
@@ -396,7 +382,7 @@ index d86087814..d6e0e4c96 100644
  static inline bool xe_vm_in_fault_mode(struct xe_vm *vm)
  {
 diff --git a/drivers/gpu/drm/xe/xe_vm_types.h b/drivers/gpu/drm/xe/xe_vm_types.h
-index 997bf3421..4200ab0a1 100644
+index 30c3c7d1a..7dc4531f0 100644
 --- a/drivers/gpu/drm/xe/xe_vm_types.h
 +++ b/drivers/gpu/drm/xe/xe_vm_types.h
 @@ -14,6 +14,7 @@

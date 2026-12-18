@@ -1,0 +1,99 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Raag Jadav <raag.jadav@intel.com>
+Date: Thu, 12 Nov 2026 19:30:02 +0530
+Subject: [PATCH] drm/xe/bo_evict: Introduce xe_bo_restore_map()
+
+PCIe FLR clears all hardware state along with GGTT mappings of all
+existing bos. Iterate over early and late kernel bo list and restore
+their GGTT mappings in hardware, so that driver can make use of them
+during re-initialization after PCIe FLR.
+
+Signed-off-by: Raag Jadav <raag.jadav@intel.com>
+Tested-by: Lukasz Laguna <lukasz.laguna@intel.com>
+Reviewed-by: Varun Gupta <varun.gupta@intel.com>
+Link: https://patch.msgid.link/20261112140126.1861005-5-raag.jadav@intel.com
+Signed-off-by: Riana Tauro <riana.tauro@intel.com>
+(cherry-picked from commit 487b50e08f1860a4cb475ca574bd4f04ecf6922f linux-next)
+Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
+---
+ drivers/gpu/drm/xe/xe_bo_evict.c | 43 ++++++++++++++++++++++++++------
+ drivers/gpu/drm/xe/xe_bo_evict.h |  1 +
+ 2 files changed, 37 insertions(+), 7 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_bo_evict.c b/drivers/gpu/drm/xe/xe_bo_evict.c
+index 7661fca7f278..16f8cec4934e 100644
+--- a/drivers/gpu/drm/xe/xe_bo_evict.c
++++ b/drivers/gpu/drm/xe/xe_bo_evict.c
+@@ -189,14 +189,8 @@ int xe_bo_evict_all(struct xe_device *xe)
+ 				     xe_bo_evict_pinned);
+ }
+ 
+-static int xe_bo_restore_and_map_ggtt(struct xe_bo *bo)
++static int xe_bo_map_ggtt(struct xe_bo *bo)
+ {
+-	int ret;
+-
+-	ret = xe_bo_restore_pinned(bo);
+-	if (ret)
+-		return ret;
+-
+ 	if (bo->flags & XE_BO_FLAG_GGTT) {
+ 		struct xe_tile *tile;
+ 		u8 id;
+@@ -212,6 +206,41 @@ static int xe_bo_restore_and_map_ggtt(struct xe_bo *bo)
+ 	return 0;
+ }
+ 
++/**
++ * xe_bo_restore_map() - Restore GGTT mappings of kernel bos
++ * @xe: xe device
++ *
++ * PCIe FLR clears all hardware state along with GGTT mappings of all
++ * existing bos. Iterate over early and late kernel bo list and restore
++ * their GGTT mappings in hardware, so that driver can make use of them
++ * during re-initialization after PCIe FLR.
++ *
++ * Returns: 0 on success, negative error code otherwise.
++ */
++int xe_bo_restore_map(struct xe_device *xe)
++{
++	int ret;
++
++	ret = xe_bo_apply_to_pinned(xe, &xe->pinned.early.kernel_bo_present,
++				    &xe->pinned.early.kernel_bo_present, xe_bo_map_ggtt);
++	if (!ret)
++		ret = xe_bo_apply_to_pinned(xe, &xe->pinned.late.kernel_bo_present,
++					    &xe->pinned.late.kernel_bo_present, xe_bo_map_ggtt);
++
++	return ret;
++}
++
++static int xe_bo_restore_and_map_ggtt(struct xe_bo *bo)
++{
++	int ret;
++
++	ret = xe_bo_restore_pinned(bo);
++	if (ret)
++		return ret;
++
++	return xe_bo_map_ggtt(bo);
++}
++
+ /**
+  * xe_bo_restore_early - restore early phase kernel BOs to VRAM
+  *
+diff --git a/drivers/gpu/drm/xe/xe_bo_evict.h b/drivers/gpu/drm/xe/xe_bo_evict.h
+index e8385cb7f5e9..aabba06f0abf 100644
+--- a/drivers/gpu/drm/xe/xe_bo_evict.h
++++ b/drivers/gpu/drm/xe/xe_bo_evict.h
+@@ -14,6 +14,7 @@ int xe_bo_notifier_prepare_all_pinned(struct xe_device *xe);
+ void xe_bo_notifier_unprepare_all_pinned(struct xe_device *xe);
+ int xe_bo_restore_early(struct xe_device *xe);
+ int xe_bo_restore_late(struct xe_device *xe);
++int xe_bo_restore_map(struct xe_device *xe);
+ 
+ void xe_bo_pci_dev_remove_all(struct xe_device *xe);
+ 
+-- 
+2.43.0
+

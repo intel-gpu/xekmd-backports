@@ -1,0 +1,344 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Raag Jadav <raag.jadav@intel.com>
+Date: Thu, 12 Nov 2026 19:30:05 +0530
+Subject: [PATCH] drm/xe/pm: Introduce xe_device_suspend/resume()
+
+PCIe FLR prepare/re-initialization flows pretty much reflect system
+suspend/resume flows with a few notable exceptions. Repurpose existing
+helpers for PCIe FLR with an explicit flag to distinguish between both
+flows.
+
+Suggested-by: Daniele Ceraolo Spurio <daniele.ceraolospurio@intel.com>
+Signed-off-by: Raag Jadav <raag.jadav@intel.com>
+Reviewed-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+Link: https://patch.msgid.link/20261112140126.1861005-8-raag.jadav@intel.com
+Signed-off-by: Riana Tauro <riana.tauro@intel.com>
+(cherry-picked from commit ff03d9510426ebb325b66f0cfe7421e4d2a8b664 linux-next)
+Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
+---
+ drivers/gpu/drm/xe/xe_device.c | 152 +++++++++++++++++++++++++++++++++
+ drivers/gpu/drm/xe/xe_device.h |   2 +
+ drivers/gpu/drm/xe/xe_pm.c     | 103 ++--------------------
+ 3 files changed, 162 insertions(+), 95 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_device.c b/drivers/gpu/drm/xe/xe_device.c
+index da6ff076df22..c53d0363c2ed 100644
+--- a/drivers/gpu/drm/xe/xe_device.c
++++ b/drivers/gpu/drm/xe/xe_device.c
+@@ -68,6 +68,7 @@
+ #include "xe_soc_remapper.h"
+ #include "xe_survivability_mode.h"
+ #include "xe_sriov.h"
++#include "xe_sriov_vf_ccs.h"
+ #include "xe_svm.h"
+ #include "xe_sysctrl.h"
+ #include "xe_tile.h"
+@@ -1457,3 +1458,154 @@ void xe_device_exit(void)
+ 		wait_var_event(&xe_device_count, !atomic_read(&xe_device_count));
+ 	}
+ }
++
++/**
++ * xe_device_suspend() - Common helper for system suspend and FLR prepare
++ * @xe: xe device instance
++ * @flr: indicate FLR prepare
++ *
++ * Return: 0 on success, negative error code otherwise.
++ */
++int xe_device_suspend(struct xe_device *xe, bool flr)
++{
++	struct xe_gt *gt;
++	u8 id;
++	int err;
++
++	err = xe_pxp_pm_suspend(xe->pxp);
++	if (err)
++		return err;
++
++	xe_late_bind_pm_suspend(&xe->late_bind);
++
++	for_each_gt(gt, xe, id)
++		xe_gt_suspend_prepare(gt);
++
++	if (flr) {
++		for_each_gt(gt, xe, id)
++			xe_gt_flr_prepare(gt);
++	} else {
++		xe_display_pm_suspend(xe);
++
++		/* FIXME: Super racey... */
++		err = xe_bo_evict_all(xe);
++		if (err)
++			goto err_display;
++
++		for_each_gt(gt, xe, id) {
++			err = xe_gt_suspend(gt);
++			if (err)
++				goto err_display;
++		}
++	}
++
++	xe_irq_suspend(xe);
++
++	if (flr) {
++		unmap_mapping_range(xe->drm.anon_inode->i_mapping, 0, 0, 1);
++	} else {
++		xe_display_pm_suspend_late(xe);
++
++		xe_i2c_pm_suspend(xe);
++	}
++
++	return 0;
++
++err_display:
++	xe_display_pm_resume(xe);
++	xe_pxp_pm_resume(xe->pxp);
++	return err;
++}
++
++/**
++ * xe_device_resume() - Common helper for system resume and re-initialization post FLR
++ * @xe: xe device instance
++ * @flr: indicate re-initialization post FLR
++ *
++ * Return: 0 on success, negative error code otherwise.
++ */
++int xe_device_resume(struct xe_device *xe, bool flr)
++{
++	struct xe_tile *tile;
++	struct xe_gt *gt;
++	u8 id;
++	int err;
++
++	err = xe_pcode_ready(xe, true);
++	if (err)
++		return err;
++
++	assert_lmem_ready(xe);
++
++	for_each_tile(tile, xe, id)
++		xe_wa_apply_tile_workarounds(tile);
++
++	if (flr) {
++		err = xe_bo_restore_map(xe);
++		if (err)
++			return err;
++
++		for_each_gt(gt, xe, id) {
++			err = xe_gt_reinit(gt);
++			if (err)
++				return err;
++		}
++
++		err = xe_cpu_bind_reinit(xe);
++		if (err)
++			return err;
++	}
++
++	for_each_gt(gt, xe, id)
++		xe_gt_resume_early(gt);
++
++	if (!flr) {
++		xe_display_pm_resume_early(xe);
++
++		/*
++		 * This only restores pinned memory which is the memory required for the
++		 * GT(s) to resume.
++		 */
++		err = xe_bo_restore_early(xe);
++		if (err)
++			return err;
++	}
++
++	xe_i2c_pm_resume(xe, true);
++
++	xe_sysctrl_pm_resume(xe);
++
++	xe_irq_resume(xe);
++
++	for_each_gt(gt, xe, id) {
++		err = xe_gt_resume(gt);
++		if (err)
++			break;
++	}
++
++	if (flr) {
++		if (err)
++			return err;
++	} else {
++		/*
++		 * Try to bring up display before bailing from GT resume failure,
++		 * so we don't leave the user clueless with a blank screen.
++		 */
++		xe_display_pm_resume(xe);
++		if (err)
++			return err;
++
++		err = xe_bo_restore_late(xe);
++		if (err)
++			return err;
++
++		if (IS_VF_CCS_READY(xe))
++			xe_sriov_vf_ccs_register_context(xe);
++	}
++
++	xe_pxp_pm_resume(xe->pxp);
++
++	xe_late_bind_pm_resume(&xe->late_bind);
++
++	return 0;
++}
+diff --git a/drivers/gpu/drm/xe/xe_device.h b/drivers/gpu/drm/xe/xe_device.h
+index 6df60edcb8f8..4d9e3c23b221 100644
+--- a/drivers/gpu/drm/xe/xe_device.h
++++ b/drivers/gpu/drm/xe/xe_device.h
+@@ -48,7 +48,9 @@ int xe_device_init_early(struct xe_device *xe);
+ int xe_device_probe_early(struct xe_device *xe);
+ int xe_device_probe(struct xe_device *xe);
+ void xe_device_remove(struct xe_device *xe);
++int xe_device_resume(struct xe_device *xe, bool flr);
+ void xe_device_shutdown(struct xe_device *xe);
++int xe_device_suspend(struct xe_device *xe, bool flr);
+ 
+ void xe_device_wmb(struct xe_device *xe);
+ 
+diff --git a/drivers/gpu/drm/xe/xe_pm.c b/drivers/gpu/drm/xe/xe_pm.c
+index 70c213acf9a1..f5da47f9c390 100644
+--- a/drivers/gpu/drm/xe/xe_pm.c
++++ b/drivers/gpu/drm/xe/xe_pm.c
+@@ -172,52 +172,18 @@ static void xe_rpm_lockmap_release(const struct xe_device *xe)
+  */
+ int xe_pm_suspend(struct xe_device *xe)
+ {
+-	struct xe_gt *gt;
+-	u8 id;
+ 	int err;
+ 
+ 	drm_dbg(&xe->drm, "Suspending device\n");
+ 	xe_pm_block_begin_signalling();
+ 	trace_xe_pm_suspend(xe, __builtin_return_address(0));
+ 
+-	err = xe_pxp_pm_suspend(xe->pxp);
+-	if (err)
+-		goto err;
+-
+-	xe_late_bind_pm_suspend(&xe->late_bind);
+-
+-	for_each_gt(gt, xe, id)
+-		xe_gt_suspend_prepare(gt);
+-
+-	xe_display_pm_suspend(xe);
+-
+-	/* FIXME: Super racey... */
+-	err = xe_bo_evict_all(xe);
++	err = xe_device_suspend(xe, false);
+ 	if (err)
+-		goto err_display;
+-
+-	for_each_gt(gt, xe, id) {
+-		err = xe_gt_suspend(gt);
+-		if (err)
+-			goto err_display;
+-	}
+-
+-	xe_irq_suspend(xe);
+-
+-	xe_display_pm_suspend_late(xe);
+-
+-	xe_i2c_pm_suspend(xe);
+-
+-	drm_dbg(&xe->drm, "Device suspended\n");
+-	xe_pm_block_end_signalling();
+-
+-	return 0;
++		drm_dbg(&xe->drm, "Device suspend failed %d\n", err);
++	else
++		drm_dbg(&xe->drm, "Device suspended\n");
+ 
+-err_display:
+-	xe_display_pm_resume(xe);
+-	xe_pxp_pm_resume(xe->pxp);
+-err:
+-	drm_dbg(&xe->drm, "Device suspend failed %d\n", err);
+ 	xe_pm_block_end_signalling();
+ 	return err;
+ }
+@@ -230,71 +196,18 @@ int xe_pm_suspend(struct xe_device *xe)
+  */
+ int xe_pm_resume(struct xe_device *xe)
+ {
+-	struct xe_tile *tile;
+-	struct xe_gt *gt;
+-	u8 id;
+ 	int err;
+ 
+ 	xe_pm_block_begin_signalling();
+ 	drm_dbg(&xe->drm, "Resuming device\n");
+ 	trace_xe_pm_resume(xe, __builtin_return_address(0));
+ 
+-	err = xe_pcode_ready(xe, true);
+-	if (err)
+-		return err;
+-
+-	for_each_tile(tile, xe, id)
+-		xe_wa_apply_tile_workarounds(tile);
+-
+-	for_each_gt(gt, xe, id)
+-		xe_gt_resume_early(gt);
+-
+-	xe_display_pm_resume_early(xe);
+-
+-	/*
+-	 * This only restores pinned memory which is the memory required for the
+-	 * GT(s) to resume.
+-	 */
+-	err = xe_bo_restore_early(xe);
++	err = xe_device_resume(xe, false);
+ 	if (err)
+-		goto err;
+-
+-	xe_i2c_pm_resume(xe, true);
+-
+-	xe_sysctrl_pm_resume(xe);
+-
+-	xe_irq_resume(xe);
+-
+-	for_each_gt(gt, xe, id) {
+-		err = xe_gt_resume(gt);
+-		if (err)
+-			break;
+-	}
+-
+-	/*
+-	 * Try to bring up display before bailing from GT resume failure,
+-	 * so we don't leave the user clueless with a blank screen.
+-	 */
+-	xe_display_pm_resume(xe);
+-	if (err)
+-		goto err;
+-
+-	err = xe_bo_restore_late(xe);
+-	if (err)
+-		goto err;
+-
+-	xe_pxp_pm_resume(xe->pxp);
+-
+-	if (IS_VF_CCS_READY(xe))
+-		xe_sriov_vf_ccs_register_context(xe);
+-
+-	xe_late_bind_pm_resume(&xe->late_bind);
++		drm_dbg(&xe->drm, "Device resume failed %d\n", err);
++	else
++		drm_dbg(&xe->drm, "Device resumed\n");
+ 
+-	drm_dbg(&xe->drm, "Device resumed\n");
+-	xe_pm_block_end_signalling();
+-	return 0;
+-err:
+-	drm_dbg(&xe->drm, "Device resume failed %d\n", err);
+ 	xe_pm_block_end_signalling();
+ 	return err;
+ }
+-- 
+2.43.0
+

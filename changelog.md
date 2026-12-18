@@ -40,6 +40,9 @@ This format provides direct traceability to the Xe KMD Backport and OOT-backport
 
 | Release version | Source | SHA | Commit header |
 |---|---|---|---|
+| `xebr_v7.3.34_261118.21` | | | |
+| | linux-next | [`81897e81c`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=81897e81c2de91479ae0df193f63d9cbbaa8e665>) | drm/xe/ras: Improve error log messages |
+| | linux-next | [`451162b9f`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=451162b9f6570d19da1c5944aa0a0e3e8f17773d>) | drm/xe/dma-buf: Validate BOs on export to charge the exporter |
 | `xebr_v7.3.32_261118.21` | | | |
 | | oot-backport/main | [`6b4e97410`](<https://github.com/intel-gpu/xekmd-backports/commit/6b4e97410086122769e06505cc3065f004c6b674>) | autotools/m4: Remove duplicate MIGRATE_VMA_SELECT_COMPOUND m4 file |
 | | ML v1 | [Patchwork](<https://patchwork.freedesktop.org/series/179728/#rev1>) | &#91;TEMP&#93; drm/xe/eu_stall: Disable TDL clk gating during EU stall sampling |

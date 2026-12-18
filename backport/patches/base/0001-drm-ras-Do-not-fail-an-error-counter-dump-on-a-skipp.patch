@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rodrigo Vivi <rodrigo.vivi@intel.com>
+Date: Mon, 23 Nov 2026 14:55:42 -0500
+Subject: [PATCH] drm/ras: Do not fail an error-counter dump on a skipped
+ last ID
+
+drm_ras_nl_get_error_counter_dumpit() skips the IDs the driver reports
+as -ENOENT, but keeps that value in ret. If the last ID of the range is
+skipped, a complete dump then fails with -ENOENT.
+
+Fixes: c36218dc49f5 ("drm/ras: Introduce the DRM RAS infrastructure over generic netlink")
+Cc: Zack McKevitt <zachary.mckevitt@oss.qualcomm.com>
+Cc: Jeff Hugo <jeff.hugo@oss.qualcomm.com>
+Reviewed-by: Michael J. Ruhl <michael.j.ruhl@intel.com>
+Link: https://patch.msgid.link/20261124202102.3578912-2-rodrigo.vivi@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+(cherry-picked from commit bcf5c42d6ed136cc407cea896f131d6893c830af linux-next)
+Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
+---
+ drivers/gpu/drm/drm_ras.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/drm_ras.c b/drivers/gpu/drm/drm_ras.c
+index bc30bf0745e5..82fcc766b84b 100644
+--- a/drivers/gpu/drm/drm_ras.c
++++ b/drivers/gpu/drm/drm_ras.c
+@@ -616,8 +616,10 @@ int drm_ras_nl_get_error_counter_dumpit(struct sk_buff *skb,
+ 		 * For non-contiguous range, driver return -ENOENT as indication
+ 		 * to skip this ID when listing all errors.
+ 		 */
+-		if (ret == -ENOENT)
++		if (ret == -ENOENT) {
++			ret = 0;
+ 			continue;
++		}
+ 		if (ret)
+ 			break;
+ 
+-- 
+2.43.0
+

@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Maciej Patelczyk <maciej.patelczyk@intel.com>
+Date: Wed, 16 Dec 2026 12:23:39 +0100
+Subject: [PATCH] fixup! drm/xe/eudebug: Mark guc contexts as debuggable
+
+Secondary queue for a multi-queue is not registered to
+GuC. It's being scheduled through the primary's context.
+
+Sending EU_KERNEL_DEBUG_ENABLE for it would pass an unregistered id.
+Skip enabling EU debug for secondary queues.
+
+Suggested-by: Jakub Legowski <jakub.legowski@intel.com>
+Signed-off-by: Maciej Patelczyk <maciej.patelczyk@intel.com>
+(cherry-picked from commit dacdc8cb63100a8c7df85e12c14bcb14bf35aa47 eudebug-v11-xe3p-prelim)
+Signed-off-by: Kanaka Raju Nayana <kanaka.raju.nayana@intel.com>
+---
+ drivers/gpu/drm/xe/xe_guc_submit.c | 11 ++++++++---
+ 1 file changed, 8 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_guc_submit.c b/drivers/gpu/drm/xe/xe_guc_submit.c
+index 1b6f873d3fc4..a8d9d1b1ba98 100644
+--- a/drivers/gpu/drm/xe/xe_guc_submit.c
++++ b/drivers/gpu/drm/xe/xe_guc_submit.c
+@@ -1127,11 +1127,16 @@ static void register_exec_queue(struct xe_exec_queue *q, int ctx_type)
+ 	if (!xe_exec_queue_is_multi_queue_secondary(q))
+ 		init_policies(guc, q);
+ 
++	/*
++	 * A secondary queue of a multi-queue group has no GuC context
++	 * registered of its own, it is scheduled through the primary's context.
++	 */
++	if (xe_exec_queue_is_debuggable(q) &&
++	    !xe_exec_queue_is_multi_queue_secondary(q))
++		set_eu_kernel_debug(q);
++
+ 	if (xe_exec_queue_is_multi_queue_secondary(q))
+ 		guc_exec_queue_send_cgp_sync(q, CGP_SYNC_REGISTRATION);
+-
+-	if (xe_exec_queue_is_debuggable(q))
+-		set_eu_kernel_debug(q);
+ }
+ 
+ static u32 wq_space_until_wrap(struct xe_exec_queue *q)
+-- 
+2.43.0
+

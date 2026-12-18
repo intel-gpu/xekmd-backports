@@ -1,6 +1,6 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
-From: Dominik Grzegorzek <dominik.grzegorzek@intel.com>
-Date: Thu, 22 Feb 2024 15:12:37 +0100
+From: Maciej Patelczyk <maciej.patelczyk@intel.com>
+Date: Mon, 9 Nov 2026 17:42:06 +0100
 Subject: [PATCH] drm/xe/eudebug/xe3p: Per context debugging support
 MIME-Version: 1.0
 Content-Type: text/plain; charset=UTF-8
@@ -41,6 +41,13 @@ v8: merge notify msg into one with same guc_id (Jakub)
 
 v9: exec queue tracking (Leonard).
 
+v10: ported to upstream eudebug.
+
+v11: silence the error for not allowed response (Jakub)
+
+v12: Xe3p enablement and review fixes: version gate, UNLOCK,
+     GuC eu control, uapi event 9, H2G locking (Maciej)
+
 Signed-off-by: Dominik Grzegorzek <dominik.grzegorzek@intel.com>
 Signed-off-by: Maciej Patelczyk <maciej.patelczyk@intel.com>
 Signed-off-by: Andrzej Hajda <andrzej.hajda@intel.com> #v5,7
@@ -49,30 +56,33 @@ Signed-off-by: Jakub Legowski <jakub.legowski@intel.com>
 Signed-off-by: Leonard Madzielewski <leonard.madzielewski@intel.com>
 Reviewed-by: Andrzej Hajda <andrzej.hajda@intel.com>
 Reviewed-by: Dominik Karol Piątkowski <dominik.karol.piatkowski@intel.com> #v5
-(backported from commit d54479f1eb9b78261787e47e30eb0b96cb8e8118 eudebug-v3-xe3p-prelim)
-Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
+(cherry-picked from commit 7315cf6dcc8edcc409bf2417cda6ddb8a74f8fff eudebug-v11-xe3p-prelim)
+Signed-off-by: Kanaka Raju Nayana <kanaka.raju.nayana@intel.com>
 ---
- drivers/gpu/drm/xe/regs/xe_gt_regs.h  |   1 +
- drivers/gpu/drm/xe/tests/xe_eudebug.c |  10 +-
- drivers/gpu/drm/xe/xe_device.h        |   5 +
- drivers/gpu/drm/xe/xe_eudebug.c       | 276 +++++++++++++++++++++++---
- drivers/gpu/drm/xe/xe_eudebug.h       |   5 +
- drivers/gpu/drm/xe/xe_eudebug_types.h |  36 ++++
- drivers/gpu/drm/xe/xe_exec_queue.c    |   3 +-
- drivers/gpu/drm/xe/xe_gt.c            |   6 +
- drivers/gpu/drm/xe/xe_gt_debug.c      | 169 +++++++++++++++-
- drivers/gpu/drm/xe/xe_gt_debug.h      |   7 +
- drivers/gpu/drm/xe/xe_gt_types.h      |  48 ++++-
- drivers/gpu/drm/xe/xe_guc_ct.c        |   4 +
- drivers/gpu/drm/xe/xe_guc_submit.c    |  16 +-
- include/uapi/drm/xe_drm_eudebug.h     |   9 +
- 14 files changed, 550 insertions(+), 45 deletions(-)
+ drivers/gpu/drm/xe/regs/xe_gt_regs.h       |   1 +
+ drivers/gpu/drm/xe/tests/xe_eudebug_test.c |  12 +-
+ drivers/gpu/drm/xe/xe_device.h             |   5 +
+ drivers/gpu/drm/xe/xe_eudebug.c            | 208 ++++++++++++++++-
+ drivers/gpu/drm/xe/xe_eudebug.h            |  22 ++
+ drivers/gpu/drm/xe/xe_eudebug_hw.c         | 187 ++++++++++++++--
+ drivers/gpu/drm/xe/xe_eudebug_types.h      |  20 +-
+ drivers/gpu/drm/xe/xe_exec_queue.c         |   4 +-
+ drivers/gpu/drm/xe/xe_gt.c                 |   7 +-
+ drivers/gpu/drm/xe/xe_gt_debug.c           | 245 ++++++++++++++++++++-
+ drivers/gpu/drm/xe/xe_gt_debug.h           |  19 ++
+ drivers/gpu/drm/xe/xe_gt_types.h           |  42 ++++
+ drivers/gpu/drm/xe/xe_guc_ct.c             |  12 +-
+ drivers/gpu/drm/xe/xe_guc_submit.c         |  21 +-
+ drivers/gpu/drm/xe/xe_guc_submit.h         |   1 +
+ include/uapi/drm/xe_drm.h                  |   4 +-
+ include/uapi/drm/xe_drm_eudebug.h          |  39 +++-
+ 17 files changed, 799 insertions(+), 50 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/regs/xe_gt_regs.h b/drivers/gpu/drm/xe/regs/xe_gt_regs.h
-index 4370eb898..b1c24bf7c 100644
+index 4c0f41a4c661..c8bd9b1272ac 100644
 --- a/drivers/gpu/drm/xe/regs/xe_gt_regs.h
 +++ b/drivers/gpu/drm/xe/regs/xe_gt_regs.h
-@@ -522,6 +522,7 @@
+@@ -531,6 +531,7 @@
  #define   CLEAR_OPTIMIZATION_DISABLE			REG_BIT(6)
  
  #define TD_CTL					XE_REG_MCR(0xe400)
@@ -80,11 +90,11 @@ index 4370eb898..b1c24bf7c 100644
  #define   TD_CTL_FEH_AND_FEE_ENABLE		REG_BIT(7) /* forced halt and exception */
  #define   TD_CTL_FORCE_EXTERNAL_HALT		REG_BIT(6)
  #define   TD_CTL_FORCE_THREAD_BREAKPOINT_ENABLE	REG_BIT(4)
-diff --git a/drivers/gpu/drm/xe/tests/xe_eudebug.c b/drivers/gpu/drm/xe/tests/xe_eudebug.c
-index 41df9d28f..2b39f72d7 100644
---- a/drivers/gpu/drm/xe/tests/xe_eudebug.c
-+++ b/drivers/gpu/drm/xe/tests/xe_eudebug.c
-@@ -36,13 +36,17 @@ static u32 get_reg_mask(struct xe_device *xe, struct xe_reg reg)
+diff --git a/drivers/gpu/drm/xe/tests/xe_eudebug_test.c b/drivers/gpu/drm/xe/tests/xe_eudebug_test.c
+index a05fe07cd3ba..1a111d2f2f26 100644
+--- a/drivers/gpu/drm/xe/tests/xe_eudebug_test.c
++++ b/drivers/gpu/drm/xe/tests/xe_eudebug_test.c
+@@ -33,11 +33,17 @@ static u32 get_reg_mask(struct xe_device *xe, struct xe_reg reg, struct kunit *t
  	u32 val = 0;
  
  	if (reg.raw == TD_CTL.__reg.raw) {
@@ -92,21 +102,21 @@ index 41df9d28f..2b39f72d7 100644
 -		      TD_CTL_FORCE_THREAD_BREAKPOINT_ENABLE |
 -		      TD_CTL_FEH_AND_FEE_ENABLE;
 +		if (GRAPHICS_VERx100(xe) >= 1200 && GRAPHICS_VERx100(xe) < 3500)
-+			val |= TD_CTL_BREAKPOINT_ENABLE |
-+			       TD_CTL_FORCE_THREAD_BREAKPOINT_ENABLE |
-+			       TD_CTL_FEH_AND_FEE_ENABLE;
- 
++			val = TD_CTL_BREAKPOINT_ENABLE |
++				TD_CTL_FORCE_THREAD_BREAKPOINT_ENABLE |
++				TD_CTL_FEH_AND_FEE_ENABLE;
++
  		if (GRAPHICS_VERx100(xe) >= 1250)
  			val |= TD_CTL_GLOBAL_DEBUG_ENABLE;
- 
++
 +		if (GRAPHICS_VERx100(xe) >= 3500)
 +			val |= TD_CTL_ENABLE_EXID_FILTER;
 +
- 	} else if (reg.raw == CS_DEBUG_MODE2(RENDER_RING_BASE).raw) {
- 		val = GLOBAL_DEBUG_ENABLE;
  	} else if (reg.raw == ROW_CHICKEN.__reg.raw) {
+ 		val = STALL_DOP_GATING_DISABLE;
+ 	} else if (reg.raw == ROW_CHICKEN2.__reg.raw) {
 diff --git a/drivers/gpu/drm/xe/xe_device.h b/drivers/gpu/drm/xe/xe_device.h
-index 220fda55d..30c0f99e9 100644
+index 8409db81e99d..8ec16bbbc77c 100644
 --- a/drivers/gpu/drm/xe/xe_device.h
 +++ b/drivers/gpu/drm/xe/xe_device.h
 @@ -201,6 +201,11 @@ static inline void xe_device_clear_in_reset(struct xe_device *xe)
@@ -122,59 +132,54 @@ index 220fda55d..30c0f99e9 100644
  
  void xe_device_snapshot_print(struct xe_device *xe, struct drm_printer *p);
 diff --git a/drivers/gpu/drm/xe/xe_eudebug.c b/drivers/gpu/drm/xe/xe_eudebug.c
-index dbbb84385..5a0d725d8 100644
+index fbf48a0c0417..03d8cf2cd880 100644
 --- a/drivers/gpu/drm/xe/xe_eudebug.c
 +++ b/drivers/gpu/drm/xe/xe_eudebug.c
-@@ -15,6 +15,8 @@
- 
- #include <generated/xe_wa_oob.h>
+@@ -15,6 +15,7 @@
+ #include <drm/drm_managed.h>
+ #include <uapi/drm/xe_drm.h>
  
 +#include "abi/guc_actions_abi.h"
-+
- #include "regs/xe_gt_regs.h"
- #include "regs/xe_engine_regs.h"
- 
-@@ -32,6 +34,8 @@
- #include "xe_gt_debug.h"
- #include "xe_gt_debug_types.h"
- #include "xe_gt_mcr.h"
-+#include "xe_guc_ct.h"
-+#include "xe_guc_submit.h"
- #include "xe_guc_exec_queue_types.h"
- #include "xe_hw_engine.h"
- #include "xe_lrc.h"
-@@ -222,11 +226,17 @@ xe_eudebug_destroy_resources(struct xe_eudebug *d)
+ #include "xe_assert.h"
+ #include "xe_debug_data_types.h"
+ #include "xe_device.h"
+@@ -283,9 +284,15 @@ bool xe_eudebug_is_detached(struct xe_eudebug *d)
  static void xe_eudebug_free(struct kref *ref)
  {
  	struct xe_eudebug *d = container_of(ref, typeof(*d), ref);
 +	struct xe_eudebug_stopped_queue *sq, *sq_temp;
- 	struct xe_eudebug_event *event;
  
- 	while (kfifo_get(&d->events.fifo, &event))
- 		kfree(event);
+ 	xe_assert(d->xe, xe_eudebug_is_detached(d));
  
 +	list_for_each_entry_safe(sq, sq_temp, &d->stopped_queues, link) {
 +		xe_exec_queue_put(sq->queue);
 +		kfree(sq);
 +	}
 +
- 	xe_eudebug_pagefault_fini(d);
- 	xe_eudebug_destroy_resources(d);
- 	mutex_destroy(&d->pf.lock);
-@@ -436,6 +446,62 @@ xe_eudebug_attach(struct xe_device *xe, struct xe_eudebug *d,
- 	return 0;
+ 	xe_eudebug_resources_destroy(d);
+ 
+ 	kvfree(d->events.fifo_buf);
+@@ -421,6 +428,88 @@ static void release_acks(struct xe_eudebug *d, struct rb_root *root)
+ 		handle_ack(d, ack, true);
  }
  
 +static void kill_stopped_queues(struct xe_eudebug *d)
 +{
 +	struct xe_eudebug_stopped_queue *sq, *tmp;
++	LIST_HEAD(dead);
 +
 +	if (!xe_device_eudebug_uses_guc(d->xe))
 +		return;
 +
-+	guard(mutex)(&d->eu_lock);
++	/*
++	 * The last xe_exec_queue_put() reaches xe_eudebug_untrack_exec_queue(),
++	 * which takes xe->eudebug.lock. d->lock nests inside that lock, so the
++	 * queues have to be released after dropping it.
++	 */
++	scoped_guard(mutex, &d->lock)
++		list_splice_init(&d->stopped_queues, &dead);
 +
-+	list_for_each_entry_safe(sq, tmp, &d->stopped_queues, link) {
++	list_for_each_entry_safe(sq, tmp, &dead, link) {
 +		xe_exec_queue_kill(sq->queue);
 +		xe_exec_queue_put(sq->queue);
 +
@@ -183,12 +188,23 @@ index dbbb84385..5a0d725d8 100644
 +	}
 +}
 +
-+static int add_stopped_queue(struct xe_eudebug *d, struct xe_exec_queue *q)
++int xe_eudebug_add_stopped_queue(struct xe_eudebug *d, struct xe_exec_queue *q)
 +{
++	struct xe_eudebug_resource *r = resource_from_type(d, XE_EUDEBUG_RES_TYPE_EXEC_QUEUE);
++	const u64 key = (uintptr_t)q;
 +	struct xe_eudebug_stopped_queue *sq;
++
++	lockdep_assert_held(&d->lock);
 +
 +	if (!xe_device_eudebug_uses_guc(d->xe))
 +		return 0;
++
++	if (__xe_eudebug_is_detached(d))
++		return -ENOTCONN;
++
++	/* Destroyed, or never handed out to the debugger */
++	if (!rhashtable_lookup_fast(&r->rh, &key, rhash_res))
++		return -ENOENT;
 +
 +	list_for_each_entry(sq, &d->stopped_queues, link)
 +		if (sq->queue == q)
@@ -204,154 +220,454 @@ index dbbb84385..5a0d725d8 100644
 +	return 0;
 +}
 +
-+static void remove_stopped_queue(struct xe_eudebug *d, struct xe_exec_queue *q)
++/*
++ * The caller must hold its own reference to @q, so that the put below is never
++ * the last one: that would reach xe_eudebug_untrack_exec_queue(), which takes
++ * xe->eudebug.lock, and d->lock nests inside it.
++ */
++bool xe_eudebug_remove_stopped_queue(struct xe_eudebug *d, struct xe_exec_queue *q)
 +{
 +	struct xe_eudebug_stopped_queue *sq, *tmp;
 +
++	lockdep_assert_held(&d->lock);
++
 +	if (!xe_device_eudebug_uses_guc(d->xe))
-+		return;
++		return false;
 +
 +	list_for_each_entry_safe(sq, tmp, &d->stopped_queues, link) {
 +		if (sq->queue == q) {
 +			xe_exec_queue_put(sq->queue);
 +			list_del(&sq->link);
 +			kfree(sq);
-+			break;
++			return true;
 +		}
 +	}
++	return false;
 +}
 +
- static bool xe_eudebug_detach(struct xe_device *xe,
- 			      struct xe_eudebug *d,
+ static bool xe_eudebug_detach(struct xe_eudebug *d,
  			      const int err)
-@@ -464,6 +530,8 @@ static bool xe_eudebug_detach(struct xe_device *xe,
+ {
+@@ -467,6 +556,8 @@ static bool xe_eudebug_detach(struct xe_eudebug *d,
  
- 	release_acks(d);
+ 	release_acks(d, &acks);
  
 +	kill_stopped_queues(d);
 +
- 	if (d->pf.fence) {
- 		dma_fence_signal(d->pf.fence);
- 		dma_fence_put(d->pf.fence);
-@@ -558,21 +626,6 @@ xe_eudebug_for_task_get(struct xe_device *xe,
- 	return d;
- }
- 
--static struct task_struct *find_task_get(struct xe_file *xef)
--{
--	struct task_struct *task;
--	struct pid *pid;
--
--	rcu_read_lock();
--	pid = rcu_dereference(xef->drm->pid);
--	task = pid_task(pid, PIDTYPE_PID);
--	if (task)
--		get_task_struct(task);
--	rcu_read_unlock();
--
--	return task;
--}
--
- static struct xe_eudebug *
- __xe_eudebug_get(struct xe_file *xef)
- {
-@@ -580,10 +633,9 @@ __xe_eudebug_get(struct xe_file *xef)
- 	struct xe_eudebug *d;
- 
- 	d = NULL;
--	task = find_task_get(xef);
-+	task = get_pid_task(xef->pid, PIDTYPE_PID);
- 	if (task) {
--		d = xe_eudebug_for_task_get(to_xe_device(xef->drm->minor->dev),
--					    task);
-+		d = xe_eudebug_for_task_get(xef->xe, task);
- 		put_task_struct(task);
+ 	if (target) {
+ 		xe_eudebug_put(d);
+ 		xe_file_put(target);
+@@ -1288,6 +1379,7 @@ static int exec_queue_destroy_event(struct xe_eudebug *d,
+ 						     XE_EUDEBUG_RES_TYPE_EXEC_QUEUE,
+ 						     q, &seqno);
+ 		h_vm = __exec_queue_vm_handle(d, q);
++		xe_eudebug_remove_stopped_queue(d, q);
  	}
  
-@@ -951,7 +1003,7 @@ static struct xe_eudebug_event *
- xe_eudebug_create_event(struct xe_eudebug *d, u16 type, u64 seqno, u16 flags,
- 			u32 len)
- {
--	const u16 max_event = DRM_XE_EUDEBUG_EVENT_PAGEFAULT;
-+	const u16 max_event = DRM_XE_EUDEBUG_EVENT_SYNC_HOST;
- 	const u16 known_flags =
- 		DRM_XE_EUDEBUG_EVENT_CREATE |
- 		DRM_XE_EUDEBUG_EVENT_DESTROY |
-@@ -986,7 +1038,7 @@ static long xe_eudebug_read_event(struct xe_eudebug *d,
- 		u64_to_user_ptr(arg);
- 	struct drm_xe_eudebug_event user_event;
- 	struct xe_eudebug_event *pending, *event_out;
--	const unsigned int max_event = DRM_XE_EUDEBUG_EVENT_PAGEFAULT;
-+	const unsigned int max_event = DRM_XE_EUDEBUG_EVENT_SYNC_HOST;
- 	long ret = 0;
- 
- 	if (XE_IOCTL_DBG(xe, copy_from_user(&user_event, user_orig, sizeof(user_event))))
-@@ -1076,7 +1128,8 @@ void xe_eudebug_attention_poll_stop(struct xe_device *xe)
- 
- void xe_eudebug_attention_poll_start(struct xe_device *xe)
- {
--	mod_delayed_work(system_wq, &xe->eudebug.attention_scan, 0);
-+	if (!xe_device_eudebug_uses_guc(xe))
-+		mod_delayed_work(system_wq, &xe->eudebug.attention_scan, 0);
+ 	eu_dbg(d, "exec queue %p removed: %d, vm %d\n", q, h_queue, h_vm);
+@@ -2274,6 +2366,72 @@ static int send_attention_event(struct xe_eudebug *d, struct xe_exec_queue *q,
+ 	return ret;
  }
  
- static long
-@@ -1215,10 +1268,22 @@ static int do_eu_control(struct xe_eudebug *d,
- 			ret = d->ops->interrupt_all(d, q, lrc);
++static int send_sync_host_event(struct xe_eudebug *d,
++				struct xe_exec_queue *q,
++				struct xe_lrc *lrc)
++{
++	struct drm_xe_eudebug_event_sync_host *e;
++	struct drm_xe_eudebug_event *event;
++	int h_queue, h_lrc, ret;
++	u64 seqno;
++
++	h_queue = find_handle(d, XE_EUDEBUG_RES_TYPE_EXEC_QUEUE, q);
++	if (h_queue < 0)
++		return h_queue;
++
++	h_lrc = find_handle(d, XE_EUDEBUG_RES_TYPE_LRC, lrc);
++	if (h_lrc < 0)
++		return h_lrc;
++
++	guard(mutex)(&d->lock);
++
++	/* Before the event, so that a racing resume finds it */
++	ret = xe_eudebug_add_stopped_queue(d, q);
++	if (ret)
++		return ret;
++
++	seqno = atomic64_inc_return(&d->events.seqno);
++	event = xe_eudebug_prepare_event(d, DRM_XE_EUDEBUG_EVENT_SYNC_HOST,
++					 seqno, DRM_XE_EUDEBUG_EVENT_STATE_CHANGE,
++					 sizeof(*e));
++
++	e = cast_event(e, event);
++	e->exec_queue_handle = h_queue;
++	e->lrc_handle = h_lrc;
++
++	return xe_eudebug_queue_event(d, event);
++}
++
++int xe_eudebug_sync_host(struct xe_exec_queue *q, struct xe_lrc *lrc)
++{
++	struct xe_file *xef = q->vm->xef;
++	struct xe_eudebug *d;
++	int err;
++
++	down_read(&xef->eudebug.ioctl_lock);
++
++	d = xe_eudebug_get(xef);
++	if (!d) {
++		up_read(&xef->eudebug.ioctl_lock);
++		return -EINVAL;
++	}
++
++	err = send_sync_host_event(d, q, lrc);
++	/* Queue being destroyed, or detached and nobody would resume it */
++	if (err == -ENOENT)
++		err = xe_eudebug_is_detached(d) ? -ENOTCONN : 0;
++
++	if (err && !xe_eudebug_is_detached(d)) {
++		eu_warn(d, "error %d on %s, disconnecting", err, __func__);
++		xe_eudebug_disconnect(d, err);
++	}
++
++	xe_eudebug_put(d);
++	up_read(&xef->eudebug.ioctl_lock);
++
++	return err;
++}
++
+ static int relay_gt_attention(struct xe_eudebug *d, struct xe_exec_queue *q,
+ 			      struct xe_hw_engine *hwe, int lrc_idx)
+ {
+@@ -2576,6 +2734,9 @@ static void xe_eudebug_attention_poll_stop(struct xe_device *xe)
+ {
+ 	lockdep_assert_held(&xe->eudebug.lock);
+ 
++	if (xe_device_eudebug_uses_guc(xe))
++		return;
++
+ 	xe->eudebug.send_attentions = false;
+ 	cancel_delayed_work(&xe->eudebug.attention_dwork);
+ }
+@@ -2584,6 +2745,9 @@ static void xe_eudebug_attention_poll_start(struct xe_device *xe)
+ {
+ 	lockdep_assert_held(&xe->eudebug.lock);
+ 
++	if (xe_device_eudebug_uses_guc(xe))
++		return;
++
+ 	xe->eudebug.send_attentions = true;
+ 	mod_delayed_work(xe->eudebug.attention_wq, &xe->eudebug.attention_dwork, 0);
+ }
+@@ -2643,6 +2807,7 @@ xe_eudebug_connect(struct xe_device *xe,
+ 	kref_init(&d->ref);
+ 	mutex_init(&d->lock);
+ 	xe_eudebug_lock_prime(d);
++	INIT_LIST_HEAD(&d->stopped_queues);
+ 	init_waitqueue_head(&d->events.write_done);
+ 
+ 	INIT_WORK(&d->disconnect_work, disconnect_work_fn);
+@@ -3023,14 +3188,7 @@ void xe_eudebug_init_early(struct xe_device *xe)
+ 	if (drmm_add_action(&xe->drm, xe_eudebug_lock_fini, NULL))
+ 		drm_dbg(&xe->drm, "eudebug lock will not be destroyed\n");
+ 
+-	if (GRAPHICS_VER(xe) >= 35) {
+-		/* debug register layouts are only known up to Xe3 */
+-		drm_dbg(&xe->drm, "eudebug not supported on graphics version %u\n",
+-			GRAPHICS_VER(xe));
+-		xe->eudebug.cap_state = XE_EUDEBUG_CAP_NOT_SUPPORTED;
+-	} else {
+-		xe->eudebug.cap_state = XE_EUDEBUG_CAP_DISABLED;
+-	}
++	xe->eudebug.cap_state = XE_EUDEBUG_CAP_DISABLED;
+ }
+ 
+ void xe_eudebug_init(struct xe_device *xe)
+@@ -3155,8 +3313,9 @@ int xe_eudebug_track_exec_queue(struct xe_exec_queue *q)
+ 	 * The worker takes eudebug.lock itself, but mod_delayed_work() only
+ 	 * queues it, so doing this under the lock cannot deadlock.
+ 	 */
+-	mod_delayed_work(xe->eudebug.attention_wq,
+-			 &xe->eudebug.attention_dwork, 0);
++	if (!xe_device_eudebug_uses_guc(xe))
++		mod_delayed_work(xe->eudebug.attention_wq,
++				 &xe->eudebug.attention_dwork, 0);
+ 
+ 	return 0;
+ }
+@@ -3180,6 +3339,35 @@ void xe_eudebug_untrack_exec_queue(struct xe_exec_queue *q)
+ 	list_del_init(&q->eudebug.target_link);
+ }
+ 
++/**
++ * xe_eudebug_g2h_fail_acceptable - Is a failed EU debug H2G benign?
++ * @gt: the GT the request was sent to
++ * @action: the H2G action that failed
++ * @g2h_err: the error GuC replied with
++ *
++ * Some GuC responses to EU debug requests are acceptable and are not errors
++ * per se. For example, GuC rejects XE_GUC_EU_KERNEL_DEBUG_INTERRUPT with
++ * XE_GUC_EU_KERNEL_DEBUG_NOT_ALLOWED when no workload is running on the
++ * hardware.
++ *
++ * Return: true if the failure should not be reported as an error.
++ */
++bool xe_eudebug_g2h_fail_acceptable(struct xe_gt *gt, u32 action, u32 g2h_err)
++{
++	if (action != XE_GUC_ACTION_EU_KERNEL_DEBUG)
++		return false;
++
++	/*
++	 * This is reached from the H2G reply path, and eu control sends its
++	 * requests with xe->eudebug.lock held, so taking that lock here
++	 * through xe_eudebug_is_enabled() would deadlock the caller against
++	 * itself. The state is only used to decide whether a refusal from
++	 * GuC is worth reporting as an error, so read it directly.
++	 */
++	return READ_ONCE(gt_to_xe(gt)->eudebug.cap_state) == XE_EUDEBUG_CAP_ENABLED &&
++	       g2h_err == XE_GUC_EU_KERNEL_DEBUG_NOT_ALLOWED;
++}
++
+ /**
+  * xe_eudebug_connect_ioctl - Connect to eudebug interface
+  * @dev : DRM device
+diff --git a/drivers/gpu/drm/xe/xe_eudebug.h b/drivers/gpu/drm/xe/xe_eudebug.h
+index 766295e0b112..855e0f86718e 100644
+--- a/drivers/gpu/drm/xe/xe_eudebug.h
++++ b/drivers/gpu/drm/xe/xe_eudebug.h
+@@ -21,6 +21,7 @@ struct xe_vma;
+ struct xe_vma_ops;
+ struct xe_user_fence;
+ struct xe_eudebug;
++struct xe_lrc;
+ 
+ #if IS_ENABLED(CONFIG_DRM_XE_EUDEBUG)
+ 
+@@ -55,6 +56,7 @@ void xe_eudebug_init(struct xe_device *xe);
+ void xe_eudebug_init_early(struct xe_device *xe);
+ bool xe_eudebug_is_enabled(struct xe_device *xe);
+ bool xe_eudebug_is_enabled_oa(struct xe_gt *gt);
++bool xe_eudebug_g2h_fail_acceptable(struct xe_gt *gt, u32 action, u32 g2h_err);
+ 
+ int xe_eudebug_track_exec_queue(struct xe_exec_queue *q);
+ void xe_eudebug_untrack_exec_queue(struct xe_exec_queue *q);
+@@ -82,6 +84,10 @@ void xe_eudebug_ufence_init(struct xe_user_fence *ufence);
+ void xe_eudebug_ufence_fini(struct xe_user_fence *ufence);
+ bool xe_eudebug_ufence_track(struct xe_user_fence *ufence);
+ 
++int xe_eudebug_add_stopped_queue(struct xe_eudebug *d, struct xe_exec_queue *q);
++bool xe_eudebug_remove_stopped_queue(struct xe_eudebug *d, struct xe_exec_queue *q);
++int xe_eudebug_sync_host(struct xe_exec_queue *q, struct xe_lrc *lrc);
++
+ #else
+ 
+ static inline int xe_eudebug_connect_ioctl(struct drm_device *dev,
+@@ -92,6 +98,10 @@ static inline void xe_eudebug_init(struct xe_device *xe) { }
+ static inline void xe_eudebug_init_early(struct xe_device *xe) { }
+ static inline bool xe_eudebug_is_enabled(struct xe_device *xe) { return false; }
+ static inline bool xe_eudebug_is_enabled_oa(struct xe_gt *gt) { return false; }
++static inline bool xe_eudebug_g2h_fail_acceptable(struct xe_gt *gt, u32 action, u32 g2h_err)
++{
++	return false;
++}
+ static inline int xe_eudebug_track_exec_queue(struct xe_exec_queue *q) { return 0; }
+ static inline void xe_eudebug_untrack_exec_queue(struct xe_exec_queue *q) { }
+ 
+@@ -109,6 +119,18 @@ static inline void xe_eudebug_ufence_init(struct xe_user_fence *ufence) { }
+ static inline void xe_eudebug_ufence_fini(struct xe_user_fence *ufence) { }
+ static inline bool xe_eudebug_ufence_track(struct xe_user_fence *ufence) { return false; }
+ 
++static inline int xe_eudebug_add_stopped_queue(struct xe_eudebug *d, struct xe_exec_queue *q)
++{
++	return 0;
++}
++
++static inline bool xe_eudebug_remove_stopped_queue(struct xe_eudebug *d, struct xe_exec_queue *q)
++{
++	return false;
++}
++
++static inline int xe_eudebug_sync_host(struct xe_exec_queue *q, struct xe_lrc *lrc) { return 0; }
++
+ #endif /* CONFIG_DRM_XE_EUDEBUG */
+ 
+ #endif /* _XE_EUDEBUG_H_ */
+diff --git a/drivers/gpu/drm/xe/xe_eudebug_hw.c b/drivers/gpu/drm/xe/xe_eudebug_hw.c
+index 9931a7317389..5da983fb1212 100644
+--- a/drivers/gpu/drm/xe/xe_eudebug_hw.c
++++ b/drivers/gpu/drm/xe/xe_eudebug_hw.c
+@@ -2,6 +2,7 @@
+ /*
+  * Copyright © 2023-2025 Intel Corporation
+  */
++#include "abi/guc_actions_abi.h"
+ 
+ #include "xe_eudebug_hw.h"
+ 
+@@ -22,6 +23,8 @@
+ #include "xe_gt.h"
+ #include "xe_gt_debug.h"
+ #include "xe_gt_mcr.h"
++#include "xe_guc_exec_queue_types.h"
++#include "xe_guc_submit.h"
+ #include "xe_hw_engine.h"
+ #include "xe_lrc.h"
+ #include "xe_macros.h"
+@@ -64,15 +67,20 @@ void xe_eudebug_init_hw_engine(struct xe_hw_engine *hwe, bool enable)
+ 			     XEHPC_DISABLE_BTB,
+ 			     enable);
+ 
+-	add_sr_entry(hwe, TD_CTL,
+-		     TD_CTL_BREAKPOINT_ENABLE |
+-		     TD_CTL_FORCE_THREAD_BREAKPOINT_ENABLE |
+-		     TD_CTL_FEH_AND_FEE_ENABLE,
+-		     enable);
++	if (xe->info.graphics_verx100 >= 1200 && xe->info.graphics_verx100 < 3500)
++		add_sr_entry(hwe, TD_CTL,
++			     TD_CTL_BREAKPOINT_ENABLE |
++			     TD_CTL_FORCE_THREAD_BREAKPOINT_ENABLE |
++			     TD_CTL_FEH_AND_FEE_ENABLE,
++			     enable);
+ 
+ 	if (xe->info.graphics_verx100 >= 1250)
+ 		add_sr_entry(hwe, TD_CTL,
+ 			     TD_CTL_GLOBAL_DEBUG_ENABLE, enable);
++
++	if (xe->info.graphics_verx100 >= 3500)
++		add_sr_entry(hwe, TD_CTL,
++			     TD_CTL_ENABLE_EXID_FILTER, enable);
+ }
+ 
+ static int read_hw_lrca_fw(struct xe_hw_engine *hwe, u32 *lrc_hw)
+@@ -423,7 +431,15 @@ static int eu_control_threads(struct xe_eudebug *d,
+ {
+ 	int ret;
+ 
+-	ret = xe_eudebug_check_lrc_active(hwe, lrc);
++	if (!op)
++		return -EINVAL;
++
++	/*
++	 * With GuC owning submission there is no runalone engine to sample, and
++	 * @hwe is NULL. The context the debugger named is the one acted upon, so
++	 * there is nothing to re-check against the hardware.
++	 */
++	ret = hwe ? xe_eudebug_check_lrc_active(hwe, lrc) : 0;
+ 	if (ret)
+ 		return ret;
+ 
+@@ -437,12 +453,12 @@ static int do_eu_control(struct xe_eudebug *d,
+ 	void __user * const bitmask_ptr = u64_to_user_ptr(arg->bitmask_ptr);
+ 	struct xe_device *xe = d->xe;
+ 	struct xe_exec_queue *q, *active;
+-	struct xe_hw_engine *active_hwe;
++	struct xe_hw_engine *active_hwe = NULL;
+ 	struct xe_lrc *lrc;
+ 	unsigned int hw_attn_size, attn_size;
+ 	u8 *bits = NULL;
+ 	u64 seqno;
+-	int ret, idx;
++	int ret, idx, lrc_idx;
+ 
+ 	if (xe_eudebug_is_detached(d))
+ 		return -ENOTCONN;
+@@ -491,10 +507,30 @@ static int do_eu_control(struct xe_eudebug *d,
+ 		goto out_exit;
+ 	}
+ 
+-	active = eu_control_active_get(q, lrc, &active_hwe);
+-	if (IS_ERR(active)) {
+-		ret = PTR_ERR(active);
+-		goto out_pm;
++	if (xe_device_eudebug_uses_guc(xe)) {
++		/*
++		 * GuC owns submission and the context is not runalone, so
++		 * there is no engine to sample the active context from and
++		 * RCU_DEBUG_1 says nothing about it. Act on the context the
++		 * debugger named, and take the reference the common exit
++		 * path drops.
++		 */
++		for (lrc_idx = 0; lrc_idx < q->width; lrc_idx++)
++			if (q->lrc[lrc_idx] == lrc)
++				break;
++
++		if (XE_IOCTL_DBG(xe, lrc_idx == q->width)) {
++			ret = -EINVAL;
++			goto out_pm;
++		}
++
++		active = xe_exec_queue_get(q);
++	} else {
++		active = eu_control_active_get(q, lrc, &active_hwe);
++		if (IS_ERR(active)) {
++			ret = PTR_ERR(active);
++			goto out_pm;
++		}
+ 	}
+ 
+ 	hw_attn_size = xe_gt_eu_attention_bitmap_size(q->gt);
+@@ -509,12 +545,14 @@ static int do_eu_control(struct xe_eudebug *d,
+ 	 * leading threads again, possibly after they hit their next
+ 	 * breakpoint. Report the size and refuse without touching anything.
+ 	 */
+-	if (XE_IOCTL_DBG(xe, arg->cmd == DRM_XE_EUDEBUG_EU_CONTROL_CMD_RESUME &&
+-			 attn_size < hw_attn_size)) {
+-		ret = -EINVAL;
+-		if (put_user(hw_attn_size, &user_ptr->bitmask_size))
+-			ret = -EFAULT;
+-		goto active_put;
++	if (!xe_device_eudebug_uses_guc(xe)) {
++		if (XE_IOCTL_DBG(xe, arg->cmd == DRM_XE_EUDEBUG_EU_CONTROL_CMD_RESUME &&
++				 attn_size < hw_attn_size)) {
++			ret = -EINVAL;
++			if (put_user(hw_attn_size, &user_ptr->bitmask_size))
++				ret = -EFAULT;
++			goto active_put;
++		}
+ 	}
+ 
+ 	/*
+@@ -556,9 +594,34 @@ static int do_eu_control(struct xe_eudebug *d,
+ 		ret = eu_control_threads(d, d->ops->stopped, active, active_hwe,
+ 					 lrc, bits, attn_size);
  		break;
- 	case DRM_XE_EUDEBUG_EU_CONTROL_CMD_STOPPED:
--		ret = d->ops->stopped(d, q, lrc, bits, attn_size);
-+		if (d->ops->stopped)
-+			ret = d->ops->stopped(d, q, lrc, bits, attn_size);
- 		break;
- 	case DRM_XE_EUDEBUG_EU_CONTROL_CMD_RESUME:
+-	case DRM_XE_EUDEBUG_EU_CONTROL_CMD_RESUME:
++	case DRM_XE_EUDEBUG_EU_CONTROL_CMD_RESUME: {
++		bool q_rm;
++
 +		/*
 +		 * We need to remove the exec queue from the list before calling resume
 +		 * because all sync-host events can appear before the resume operation returns.
 +		 */
-+		remove_stopped_queue(d, q);
- 		ret = d->ops->resume(d, q, lrc, bits, attn_size);
-+		if (ret)
-+			add_stopped_queue(d, q);
++		mutex_lock(&d->lock);
++		q_rm = xe_eudebug_remove_stopped_queue(d, q);
++		mutex_unlock(&d->lock);
+ 		ret = eu_control_threads(d, d->ops->resume, active, active_hwe,
+ 					 lrc, bits, attn_size);
++		if (ret && q_rm) {
++			int err;
++
++			mutex_lock(&d->lock);
++			err = xe_eudebug_add_stopped_queue(d, q);
++			mutex_unlock(&d->lock);
++
++			/* A detach meanwhile missed it, nobody would resume it */
++			if (err && err != -ENOENT)
++				xe_exec_queue_kill(q);
++		}
 +		break;
++	}
 +	case DRM_XE_EUDEBUG_EU_CONTROL_CMD_UNLOCK:
-+		if (d->ops->unlock)
-+			ret = d->ops->unlock(d, q, lrc, bits, attn_size);
++		ret = eu_control_threads(d, d->ops->unlock, active, active_hwe,
++					 lrc, bits, attn_size);
  		break;
  	default:
  		break;
-@@ -1634,9 +1699,11 @@ static struct xe_exec_queue *active_hwe_to_exec_queue(struct xe_hw_engine *hwe,
- 	if (err)
- 		return ERR_PTR(err);
- 
-+	spin_lock(&xe->clients.lock);
- 	list_for_each_entry_safe(xef, tmp_xef,
- 				 &xe->clients.list, eudebug.client_link) {
- 		xef = xe_file_get(xef);
-+		spin_unlock(&xe->clients.lock);
- 		mutex_lock(&xef->exec_queue.lock);
- 		xa_for_each(&xef->exec_queue.xa, i, q) {
- 			q = xe_exec_queue_get(q);
-@@ -1657,10 +1724,13 @@ static struct xe_exec_queue *active_hwe_to_exec_queue(struct xe_hw_engine *hwe,
- 		}
- 		mutex_unlock(&xef->exec_queue.lock);
- 		xe_file_put(xef);
-+		spin_lock(&xe->clients.lock);
- 		if (found)
- 			break;
- 	}
- 
-+	spin_unlock(&xe->clients.lock);
-+
- 	if (!found)
- 		return ERR_PTR(-ENOENT);
- 
-@@ -2176,12 +2246,83 @@ static int xe_eu_control_stopped(struct xe_eudebug *d,
- 	return xe_gt_eu_attention_bitmap(q->gt, bits, bitmask_size);
+@@ -802,15 +865,94 @@ static int xe_eu_control_stopped(struct xe_eudebug *d,
+ 	return xe_gt_eu_attention_bitmap(active->gt, bits, bitmask_size);
  }
  
--static struct xe_eudebug_eu_control_ops eu_control = {
-+static struct xe_eudebug_eu_control_ops eu_control_direct = {
+-static const struct xe_eudebug_eu_control_ops eu_control = {
++static const struct xe_eudebug_eu_control_ops eu_control_direct = {
  	.interrupt_all = xe_eu_control_interrupt_all,
  	.stopped = xe_eu_control_stopped,
  	.resume = xe_eu_control_resume,
@@ -376,21 +692,25 @@ index dbbb84385..5a0d725d8 100644
 +static int guc_action_eu_kernel_debug(struct xe_device *xe, struct xe_exec_queue *q,
 +				      struct xe_lrc *lrc, u32 cmd)
 +{
-+	int ret = 0, i;
++	int ret = 0, err, i;
 +
 +	for (i = 0; i < q->width; i++) {
 +		if (lrc && q->lrc[i] != lrc)
 +			continue;
 +
-+		drm_dbg(&xe->drm, "Guc debug action '%s' for ctx=%d",
++		drm_dbg(&xe->drm, "GuC debug action '%s' for ctx=%u\n",
 +			guc_action_to_str(cmd), q->guc->id + i);
 +
-+		ret = xe_guc_action_eu_kernel_debug(&q->gt->uc.guc,
++		err = xe_guc_action_eu_kernel_debug(&q->gt->uc.guc,
 +						    q->guc->id + i,
 +						    cmd);
-+
-+		if (ret)
-+			drm_dbg(&xe->drm, "Guc action eu kernel debug failed!\n");
++		if (err) {
++			drm_dbg(&xe->drm,
++				"GuC debug action '%s' failed with %d for ctx=%u\n",
++				guc_action_to_str(cmd), err, q->guc->id + i);
++			if (!ret)
++				ret = err;
++		}
 +	}
 +
 +	return ret ? -EINVAL : 0;
@@ -398,6 +718,7 @@ index dbbb84385..5a0d725d8 100644
 +
 +static int xe_eu_control_interrupt_all_guc(struct xe_eudebug *d,
 +					   struct xe_exec_queue *q,
++					   struct xe_hw_engine *hwe,
 +					   struct xe_lrc *lrc)
 +{
 +	return guc_action_eu_kernel_debug(d->xe, q, lrc,
@@ -422,188 +743,46 @@ index dbbb84385..5a0d725d8 100644
 +					  XE_GUC_EU_KERNEL_DEBUG_INTERRUPT_RESUME);
 +}
 +
-+static struct xe_eudebug_eu_control_ops eu_control_guc = {
++static const struct xe_eudebug_eu_control_ops eu_control_guc = {
 +	.interrupt_all = xe_eu_control_interrupt_all_guc,
 +	.resume = xe_eu_control_resume_guc,
 +	.unlock = xe_eu_control_unlock_guc,
 +};
 +
- static void discovery_work_fn(struct work_struct *work);
- 
- static int
-@@ -2216,6 +2357,7 @@ xe_eudebug_connect(struct xe_device *xe,
- 	mutex_init(&d->eu_lock);
- 
- 	INIT_LIST_HEAD(&d->pf.pagefaults);
-+	INIT_LIST_HEAD(&d->stopped_queues);
- 
- 	init_waitqueue_head(&d->events.write_done);
- 	init_waitqueue_head(&d->events.read_done);
-@@ -2248,7 +2390,11 @@ xe_eudebug_connect(struct xe_device *xe,
- 		goto err_detach;
- 	}
- 
+ void xe_eudebug_hw_init(struct xe_eudebug *d)
+ {
 -	d->ops = &eu_control;
-+	if (xe_device_eudebug_uses_guc(xe))
++	if (xe_device_eudebug_uses_guc(d->xe))
 +		d->ops = &eu_control_guc;
 +	else
 +		d->ops = &eu_control_direct;
-+
- 	kref_get(&d->ref);
- 	queue_work(xe->eudebug.ordered_wq, &d->discovery_work);
- 
-@@ -2321,7 +2467,7 @@ static void xe_eudebug_reinit_hw_engine(struct xe_hw_engine *hwe, bool enable)
- 			     XEHPC_DISABLE_BTB,
- 			     enable);
- 
--	if (xe->info.graphics_verx100 >= 1200)
-+	if (xe->info.graphics_verx100 >= 1200 && xe->info.graphics_verx100 < 3500)
- 		add_sr_entry(hwe, TD_CTL,
- 			     TD_CTL_BREAKPOINT_ENABLE |
- 			     TD_CTL_FORCE_THREAD_BREAKPOINT_ENABLE |
-@@ -2331,6 +2477,10 @@ static void xe_eudebug_reinit_hw_engine(struct xe_hw_engine *hwe, bool enable)
- 	if (xe->info.graphics_verx100 >= 1250)
- 		add_sr_entry(hwe, TD_CTL,
- 			     TD_CTL_GLOBAL_DEBUG_ENABLE, enable);
-+
-+	if (xe->info.graphics_verx100 >= 3500)
-+		add_sr_entry(hwe, TD_CTL,
-+			     TD_CTL_ENABLE_EXID_FILTER, enable);
  }
  
- int xe_eudebug_enable(struct xe_device *xe, bool enable)
-@@ -2873,6 +3023,10 @@ void xe_eudebug_exec_queue_destroy(struct xe_file *xef, struct xe_exec_queue *q)
- 	if (!d)
- 		return;
+ long xe_eudebug_eu_control(struct xe_eudebug *d, const u64 arg)
+@@ -839,7 +981,8 @@ long xe_eudebug_eu_control(struct xe_eudebug *d, const u64 arg)
+ 	if (XE_IOCTL_DBG(xe,
+ 			 user_arg.cmd != DRM_XE_EUDEBUG_EU_CONTROL_CMD_INTERRUPT_ALL &&
+ 			 user_arg.cmd != DRM_XE_EUDEBUG_EU_CONTROL_CMD_STOPPED &&
+-			 user_arg.cmd != DRM_XE_EUDEBUG_EU_CONTROL_CMD_RESUME))
++			 user_arg.cmd != DRM_XE_EUDEBUG_EU_CONTROL_CMD_RESUME &&
++			 user_arg.cmd != DRM_XE_EUDEBUG_EU_CONTROL_CMD_UNLOCK))
+ 		return -EINVAL;
  
-+	mutex_lock(&d->eu_lock);
-+	remove_stopped_queue(d, q);
-+	mutex_unlock(&d->eu_lock);
-+
- 	xe_eudebug_event_put(d, exec_queue_destroy_event(d, xef, q));
- }
- 
-@@ -3609,7 +3763,7 @@ static bool xe_eudebug_task_match(struct xe_eudebug *d, struct xe_file *xef)
- 	struct task_struct *task;
- 	bool match;
- 
--	task = find_task_get(xef);
-+	task = get_pid_task(xef->pid, PIDTYPE_PID);
- 	if (!task)
- 		return false;
- 
-@@ -4124,6 +4278,76 @@ xe_eudebug_vm_open_ioctl(struct xe_eudebug *d, unsigned long arg)
- 	return ret;
- }
- 
-+static int send_sync_host_event(struct xe_eudebug *d,
-+				struct xe_exec_queue *q,
-+				struct xe_lrc *lrc)
-+{
-+	struct xe_eudebug_event_sync_host *es;
-+	struct xe_eudebug_event *event;
-+	int h_c, h_queue, h_lrc;
-+	u64 seqno;
-+
-+	h_c = find_handle(d->res, XE_EUDEBUG_RES_TYPE_CLIENT, q->vm->xef);
-+	if (h_c < 0)
-+		return h_c;
-+
-+	h_queue = find_handle(d->res, XE_EUDEBUG_RES_TYPE_EXEC_QUEUE, q);
-+	if (h_queue < 0)
-+		return h_queue;
-+
-+	h_lrc = find_handle(d->res, XE_EUDEBUG_RES_TYPE_LRC, lrc);
-+	if (h_lrc < 0)
-+		return h_lrc;
-+
-+	seqno = atomic_long_inc_return(&d->events.seqno);
-+
-+	event = xe_eudebug_create_event(d, DRM_XE_EUDEBUG_EVENT_SYNC_HOST, seqno,
-+					DRM_XE_EUDEBUG_EVENT_STATE_CHANGE,
-+					sizeof(*es));
-+
-+	if (!event)
-+		return -ENOSPC;
-+
-+	es = cast_event(es, event);
-+	write_member(struct drm_xe_eudebug_event_sync_host, es, client_handle, (u64)h_c);
-+	write_member(struct drm_xe_eudebug_event_sync_host, es, exec_queue_handle, (u64)h_queue);
-+	write_member(struct drm_xe_eudebug_event_sync_host, es, lrc_handle, (u64)h_lrc);
-+
-+	return xe_eudebug_queue_event(d, event);
-+}
-+
-+int xe_eudebug_sync_host(struct xe_exec_queue *q, struct xe_lrc *lrc)
-+{
-+	struct xe_device *xe = gt_to_xe(q->gt);
-+	struct xe_eudebug *d;
-+	int err;
-+
-+	down_read(&xe->eudebug.discovery_lock);
-+
-+	d = xe_eudebug_get(q->vm->xef);
-+	if (!d) {
-+		up_read(&xe->eudebug.discovery_lock);
-+		return -EINVAL;
-+	}
-+
-+	err = send_sync_host_event(d, q, lrc);
-+	if (!err) {
-+		mutex_lock(&d->eu_lock);
-+		err = add_stopped_queue(d, q);
-+		mutex_unlock(&d->eu_lock);
-+	}
-+
-+	if (err && !xe_eudebug_detached(d)) {
-+		eu_err(d, "error %d on %s, disconnecting", err, __func__);
-+		xe_eudebug_disconnect(d, err);
-+	}
-+
-+	xe_eudebug_put(d);
-+	up_read(&xe->eudebug.discovery_lock);
-+
-+	return err;
-+}
-+
- #if IS_ENABLED(CONFIG_DRM_XE_KUNIT_TEST)
- #include "tests/xe_eudebug.c"
- #endif
-diff --git a/drivers/gpu/drm/xe/xe_eudebug.h b/drivers/gpu/drm/xe/xe_eudebug.h
-index f7a3f81d3..28b3f0c54 100644
---- a/drivers/gpu/drm/xe/xe_eudebug.h
-+++ b/drivers/gpu/drm/xe/xe_eudebug.h
-@@ -22,6 +22,7 @@ struct xe_debug_metadata;
- struct drm_gpuva_ops;
- struct xe_eudebug;
- struct xe_eudebug_pagefault;
-+struct xe_lrc;
- 
- #if IS_ENABLED(CONFIG_DRM_XE_EUDEBUG)
- #define XE_EUDEBUG_DBG_STR "eudbg: %lld:%lu:%s (%d/%d) -> (%d/%d): "
-@@ -92,6 +93,8 @@ void xe_eudebug_attention_poll_start(struct xe_device *xe);
- struct xe_exec_queue *xe_gt_runalone_active_queue_get(struct xe_gt *gt, int *lrc_idx);
- struct xe_exec_queue *xe_gt_runalone_active_queue_get_lockless(struct xe_gt *gt, int *lrc_idx);
- 
-+int xe_eudebug_sync_host(struct xe_exec_queue *q, struct xe_lrc *lrc);
-+
- #else
- 
- static inline int xe_eudebug_connect_ioctl(struct drm_device *dev,
-@@ -137,6 +140,8 @@ static inline bool xe_eudebug_is_enabled(struct xe_device *xe)
- 	return false;
- }
- 
-+static inline int xe_eudebug_sync_host(struct xe_exec_queue *q, struct xe_lrc *lrc) { return 0; }
-+
- #endif /* CONFIG_DRM_XE_EUDEBUG */
- 
- #endif /* _XE_EUDEBUG_H_ */
+ 	if (XE_IOCTL_DBG(xe, IS_SRIOV_VF(xe)))
 diff --git a/drivers/gpu/drm/xe/xe_eudebug_types.h b/drivers/gpu/drm/xe/xe_eudebug_types.h
-index 84f3da1b6..62ddebb69 100644
+index 1b379cc52ba7..a5458db74fde 100644
 --- a/drivers/gpu/drm/xe/xe_eudebug_types.h
 +++ b/drivers/gpu/drm/xe/xe_eudebug_types.h
-@@ -90,6 +90,22 @@ struct xe_eudebug_eu_control_ops {
+@@ -37,7 +37,7 @@ enum xe_eudebug_cap_state {
+ 	XE_EUDEBUG_CAP_ENABLED,
+ };
+ 
+-#define XE_EUDEBUG_MAX_EVENT_TYPE DRM_XE_EUDEBUG_EVENT_EU_ATTENTION
++#define XE_EUDEBUG_MAX_EVENT_TYPE DRM_XE_EUDEBUG_EVENT_SYNC_HOST
+ 
+ /**
+  * struct xe_eudebug_handle - eudebug resource handle
+@@ -88,6 +88,21 @@ struct xe_eudebug_eu_control_ops {
  	/** @stopped: returns bitmap reflecting threads which signal attention */
  	int (*stopped)(struct xe_eudebug *e, struct xe_exec_queue *q,
  		       struct xe_lrc *lrc, u8 *bitmap, unsigned int bitmap_size);
@@ -611,7 +790,6 @@ index 84f3da1b6..62ddebb69 100644
 +	/** @unlock: unlocks threads reflected by bitmask active on given hwe */
 +	int (*unlock)(struct xe_eudebug *e, struct xe_exec_queue *q,
 +		      struct xe_lrc *lrc, u8 *bitmap, unsigned int bitmap_size);
-+
 +};
 +
 +/**
@@ -626,43 +804,29 @@ index 84f3da1b6..62ddebb69 100644
  };
  
  /**
-@@ -213,6 +229,9 @@ struct xe_eudebug {
- 		 */
- 		u32 asid;
- 	} pf;
+@@ -207,6 +222,9 @@ struct xe_eudebug {
+ 
+ 	/** @ops: operations for eu_control */
+ 	const struct xe_eudebug_eu_control_ops *ops;
 +
 +	/** @stopped_queues: exec queues currently stopped by this debugger */
 +	struct list_head stopped_queues;
  };
  
- /**
-@@ -516,4 +535,21 @@ struct xe_eudebug_pagefault {
- 	struct xe_vma *svm_vma;
- };
- 
-+/**
-+ * struct xe_eudebug_event_sync_host - Internal event for sync host.
-+ */
-+struct xe_eudebug_event_sync_host {
-+	/** @base: base event */
-+	struct xe_eudebug_event base;
-+
-+	/** @client_handle: client handle which workload stopped */
-+	u64 client_handle;
-+
-+	/** @exec_queue_handle: handle of exec_queue which eus halted */
-+	u64 exec_queue_handle;
-+
-+	/** @lrc_handle: lrc handle of the workload which eus halted */
-+	u64 lrc_handle;
-+};
-+
  #endif /* _XE_EUDEBUG_TYPES_H_ */
 diff --git a/drivers/gpu/drm/xe/xe_exec_queue.c b/drivers/gpu/drm/xe/xe_exec_queue.c
-index 06e017560..1c2ff3842 100644
+index f25779dafb6d..546bc182c1d8 100644
 --- a/drivers/gpu/drm/xe/xe_exec_queue.c
 +++ b/drivers/gpu/drm/xe/xe_exec_queue.c
-@@ -416,7 +416,8 @@ static int __xe_exec_queue_init(struct xe_exec_queue *q, u32 exec_queue_flags)
+@@ -17,6 +17,7 @@
+ #include "xe_dep_scheduler.h"
+ #include "xe_device.h"
+ #include "xe_gt.h"
++#include "xe_gt_debug.h"
+ #include "xe_gt_sriov_pf.h"
+ #include "xe_gt_sriov_vf.h"
+ #include "xe_guc.h"
+@@ -419,7 +420,8 @@ static int __xe_exec_queue_init(struct xe_exec_queue *q, u32 exec_queue_flags)
  		flags |= XE_LRC_DISABLE_STATE_CACHE_PERF_FIX;
  
  	if (q->eudebug_flags & EXEC_QUEUE_EUDEBUG_FLAG_ENABLE)
@@ -673,10 +837,10 @@ index 06e017560..1c2ff3842 100644
  	err = q->ops->init(q);
  	if (err)
 diff --git a/drivers/gpu/drm/xe/xe_gt.c b/drivers/gpu/drm/xe/xe_gt.c
-index ef36133d9..71cbb3661 100644
+index e6426e6327aa..df18ecdde528 100644
 --- a/drivers/gpu/drm/xe/xe_gt.c
 +++ b/drivers/gpu/drm/xe/xe_gt.c
-@@ -43,6 +43,7 @@
+@@ -40,6 +40,7 @@
  #include "xe_gt_stats.h"
  #include "xe_gt_sysfs.h"
  #include "xe_gt_topology.h"
@@ -684,7 +848,7 @@ index ef36133d9..71cbb3661 100644
  #include "xe_guc_exec_queue_types.h"
  #include "xe_guc_pc.h"
  #include "xe_guc_rc.h"
-@@ -763,6 +764,10 @@ int xe_gt_init(struct xe_gt *gt)
+@@ -771,6 +772,10 @@ int xe_gt_init(struct xe_gt *gt)
  	if (err)
  		return err;
  
@@ -695,27 +859,27 @@ index ef36133d9..71cbb3661 100644
  	err = gt_init_with_gt_forcewake(gt);
  	if (err)
  		return err;
-@@ -1022,6 +1027,7 @@ static void gt_reset_worker(struct work_struct *w)
- 	xe_guc_rc_disable(&gt->uc.guc);
- 	xe_uc_stop_prepare(&gt->uc);
+@@ -995,7 +1000,7 @@ static void gt_reset_worker(struct work_struct *w)
  	xe_pagefault_reset(gt_to_xe(gt), gt);
-+	xe_gt_debug_reset(gt);
  
  	xe_uc_stop(&gt->uc);
+-
++	xe_gt_debug_reset(gt);
+ 	xe_tlb_inval_reset(&gt->tlb_inval);
  
+ 	err = do_gt_reset(gt);
 diff --git a/drivers/gpu/drm/xe/xe_gt_debug.c b/drivers/gpu/drm/xe/xe_gt_debug.c
-index fbc984e23..aaac87da4 100644
+index a2f660777949..49553160bd56 100644
 --- a/drivers/gpu/drm/xe/xe_gt_debug.c
 +++ b/drivers/gpu/drm/xe/xe_gt_debug.c
-@@ -2,18 +2,24 @@
+@@ -2,14 +2,22 @@
  /*
   * Copyright © 2023 Intel Corporation
   */
 +#include <linux/circ_buf.h>
++#include <drm/drm_managed.h>
  
- #include <linux/delay.h>
- #include <linux/string.h>
- 
++#include "abi/guc_scheduler_abi.h"
  #include "regs/xe_gt_regs.h"
  #include "xe_device.h"
 +#include "xe_eudebug.h"
@@ -724,7 +888,6 @@ index fbc984e23..aaac87da4 100644
  #include "xe_gt.h"
 -#include "xe_gt_topology.h"
  #include "xe_gt_debug.h"
- #include "xe_gt_debug_types.h"
  #include "xe_gt_mcr.h"
 +#include "xe_gt_topology.h"
 +#include "xe_gt_types.h"
@@ -733,23 +896,21 @@ index fbc984e23..aaac87da4 100644
  #include "xe_pm.h"
  #include "xe_macros.h"
  
-@@ -101,6 +107,9 @@ int xe_gt_eu_attention_bitmap_size(struct xe_gt *gt)
+@@ -125,6 +133,9 @@ int xe_gt_eu_attention_bitmap_size(struct xe_gt *gt)
  {
  	xe_dss_mask_t dss_mask;
  
 +	if (xe_device_eudebug_uses_guc(gt_to_xe(gt)))
 +		return 0;
 +
- 	bitmap_or(dss_mask, gt->fuse_topo.c_dss_mask,
- 		  gt->fuse_topo.g_dss_mask, XE_MAX_DSS_FUSE_BITS);
- 
-@@ -269,3 +278,161 @@ int xe_gt_eu_attentions_read(struct xe_gt *gt,
- 
- 	return 0;
+ 	/*
+ 	 * The readers move through the buffer one u32 register at a time, so
+ 	 * every dss/register/row has to contribute a whole number of them.
+@@ -226,3 +237,235 @@ int xe_gt_eu_threads_needing_attention(struct xe_gt *gt)
+ 	 */
+ 	return err < 0 ? 0 : err;
  }
 +
-+/* XXX: copy-paste from xe_guc_submit.c, find common define place */
-+#define GUC_ID_MAX		65535
 +static struct xe_exec_queue *
 +g2h_exec_queue_lookup(struct xe_guc *guc, u32 guc_id)
 +{
@@ -767,7 +928,8 @@ index fbc984e23..aaac87da4 100644
 +		q = xe_exec_queue_get_unless_zero(q);
 +	mutex_unlock(&guc->submission_state.lock);
 +	if (unlikely(!q)) {
-+		drm_err(&xe->drm, "No engine present for guc_id %u", guc_id);
++		/* Queue can be externally closed. It's not a bug */
++		drm_dbg(&xe->drm, "No engine present for guc_id %u", guc_id);
 +		return NULL;
 +	}
 +
@@ -778,6 +940,7 @@ index fbc984e23..aaac87da4 100644
 +}
 +
 +#define NOTIFY_MSG_LEN_DW	1
++#define NOTIFY_INVALID_ID	U32_MAX
 +
 +static void notify_queue_advance_tail(struct notify_queue *notify_queue)
 +{
@@ -789,22 +952,33 @@ index fbc984e23..aaac87da4 100644
 +
 +static bool get_debug_notify(struct notify_queue *notify_queue, u32 *guc_id)
 +{
-+	bool ret = false;
++	guard(spinlock_irq)(&notify_queue->lock);
 +
-+	spin_lock_irq(&notify_queue->lock);
-+	if (notify_queue->tail != notify_queue->head) {
++	notify_queue->last_guc_id = NOTIFY_INVALID_ID;
++
++	do {
++		if (notify_queue->tail == notify_queue->head)
++			return false;
++
 +		*guc_id = notify_queue->data[notify_queue->tail];
 +		notify_queue_advance_tail(notify_queue);
++	} while (*guc_id == NOTIFY_INVALID_ID);
 +
-+		while (notify_queue->tail != notify_queue->head &&
-+		       notify_queue->data[notify_queue->tail] == *guc_id)
-+			notify_queue_advance_tail(notify_queue);
++	while (notify_queue->tail != notify_queue->head &&
++	       notify_queue->data[notify_queue->tail] == *guc_id)
++		notify_queue_advance_tail(notify_queue);
 +
-+		ret = true;
-+	}
-+	spin_unlock_irq(&notify_queue->lock);
++	notify_queue->last_guc_id = *guc_id;
++	notify_queue->last_guc_id_valid = true;
 +
-+	return ret;
++	return true;
++}
++
++static bool last_guc_id_is_valid(struct notify_queue *notify_queue)
++{
++	guard(spinlock_irq)(&notify_queue->lock);
++
++	return notify_queue->last_guc_id_valid;
 +}
 +
 +static bool notify_queue_full(struct notify_queue *notify_queue)
@@ -821,7 +995,7 @@ index fbc984e23..aaac87da4 100644
 +	struct xe_device *xe = gt_to_xe(gt);
 +	struct notify_queue *notify_queue;
 +	unsigned long flags;
-+	bool full;
++	bool full = false;
 +
 +	BUILD_BUG_ON(EUDEBUG_QUEUE_NUM_DW % NOTIFY_MSG_LEN_DW);
 +
@@ -829,21 +1003,31 @@ index fbc984e23..aaac87da4 100644
 +		drm_err(&xe->drm, "Invalid length %u", len);
 +		return -EPROTO;
 +	}
++
++	if (unlikely(!xe_device_eudebug_uses_guc(xe)))
++		return -EPROTO;
++
 +	notify_queue = &gt->eudebug.notify_queue;
 +
 +	spin_lock_irqsave(&notify_queue->lock, flags);
-+	full = notify_queue_full(notify_queue);
-+	if (!full) {
++	if (!gt->eudebug.notify_wq) {
++		/* Being torn down */
++	} else if (notify_queue_full(notify_queue)) {
++		full = true;
++	} else {
 +		memcpy(notify_queue->data + notify_queue->head, msg, sizeof(u32));
 +		notify_queue->head = (notify_queue->head + 1) % EUDEBUG_QUEUE_NUM_DW;
 +		queue_work(gt->eudebug.notify_wq, &notify_queue->worker);
 +		drm_dbg(&xe->drm, "Debug notify event!");
-+	} else {
-+		drm_warn(&xe->drm, "Debug notify queue full, shouldn't be possible!");
 +	}
 +	spin_unlock_irqrestore(&notify_queue->lock, flags);
 +
-+	return full ? -ENOSPC : 0;
++	/* Dropping it is better than an error, which kills the CT */
++	if (full)
++		drm_warn(&xe->drm, "Debug notify queue full, dropping guc_id %u\n",
++			 msg[0]);
++
++	return 0;
 +}
 +
 +static void notify_queue_work_func(struct work_struct *w)
@@ -860,9 +1044,12 @@ index fbc984e23..aaac87da4 100644
 +		if (unlikely(!q))
 +			continue;
 +
++		if (!last_guc_id_is_valid(notify_queue))
++			goto queue_put;
++
 +		lrc_id = guc_id - q->guc->id;
-+		if (unlikely(lrc_id > q->width)) {
-+			drm_err(&xe->drm, "Invalid lrc_id %d", lrc_id);
++		if (unlikely(!xe_exec_queue_is_debuggable(q) || lrc_id >= q->width)) {
++			drm_err(&xe->drm, "Unexpected stop of guc_id %u", guc_id);
 +			goto queue_put;
 +		}
 +
@@ -874,74 +1061,132 @@ index fbc984e23..aaac87da4 100644
 +	}
 +}
 +
++/* devm: must stop before the drmm teardown of guc submit and eudebug */
++static void notify_wq_fini(void *arg)
++{
++	struct xe_gt *gt = arg;
++	struct workqueue_struct *wq;
++
++	scoped_guard(spinlock_irq, &gt->eudebug.notify_queue.lock) {
++		wq = gt->eudebug.notify_wq;
++		gt->eudebug.notify_wq = NULL;
++	}
++
++	destroy_workqueue(wq);
++}
++
 +int xe_gt_debug_init(struct xe_gt *gt)
 +{
++	struct workqueue_struct *wq;
 +	struct xe_device *xe = gt_to_xe(gt);
 +
 +	if (!xe_device_eudebug_uses_guc(xe))
 +		return 0;
 +
 +	gt->eudebug.notify_queue.gt = gt;
++	gt->eudebug.notify_queue.last_guc_id = NOTIFY_INVALID_ID;
 +	spin_lock_init(&gt->eudebug.notify_queue.lock);
 +	INIT_WORK(&gt->eudebug.notify_queue.worker, notify_queue_work_func);
 +
-+	gt->eudebug.notify_wq = alloc_workqueue("xe_gt_debug_notify_work_queue",
-+						WQ_UNBOUND | WQ_HIGHPRI, 0);
-+	if (!gt->eudebug.notify_wq)
++	wq = alloc_workqueue("xe_gt_debug_notify_work_queue",
++			     WQ_UNBOUND | WQ_HIGHPRI, 0);
++	if (!wq)
 +		return -ENOMEM;
 +
-+	return 0;
++	scoped_guard(spinlock_irq, &gt->eudebug.notify_queue.lock)
++		gt->eudebug.notify_wq = wq;
++
++	return devm_add_action_or_reset(xe->drm.dev, notify_wq_fini, gt);
++}
++
++/**
++ * xe_gt_debug_clear_notify_queue - Drop the notifications of released guc_ids
++ * @guc: the GuC
++ * @guc_id: the first released id
++ * @count: number of ids
++ */
++void xe_gt_debug_clear_notify_queue(struct xe_guc *guc, u32 guc_id, u32 count)
++{
++	struct xe_gt *gt = guc_to_gt(guc);
++	struct notify_queue *notify_queue = &gt->eudebug.notify_queue;
++	unsigned long flags;
++	u16 i;
++
++	if (!xe_device_eudebug_uses_guc(gt_to_xe(gt)))
++		return;
++
++	spin_lock_irqsave(&notify_queue->lock, flags);
++
++	for (i = notify_queue->tail; i != notify_queue->head;
++	     i = (i + NOTIFY_MSG_LEN_DW) % EUDEBUG_QUEUE_NUM_DW)
++		if (notify_queue->data[i] - guc_id < count)
++			notify_queue->data[i] = NOTIFY_INVALID_ID;
++
++	if (notify_queue->last_guc_id - guc_id < count)
++		notify_queue->last_guc_id_valid = false;
++
++	spin_unlock_irqrestore(&notify_queue->lock, flags);
 +}
 +
 +void xe_gt_debug_reset(struct xe_gt *gt)
 +{
 +	struct xe_device *xe = gt_to_xe(gt);
++	unsigned long flags;
 +
 +	if (!xe_device_eudebug_uses_guc(xe))
 +		return;
 +
-+	spin_lock(&gt->eudebug.notify_queue.lock);
++	spin_lock_irqsave(&gt->eudebug.notify_queue.lock, flags);
 +	gt->eudebug.notify_queue.head = 0;
 +	gt->eudebug.notify_queue.tail = 0;
-+	spin_unlock(&gt->eudebug.notify_queue.lock);
++	gt->eudebug.notify_queue.last_guc_id_valid = false;
++	spin_unlock_irqrestore(&gt->eudebug.notify_queue.lock, flags);
 +}
 diff --git a/drivers/gpu/drm/xe/xe_gt_debug.h b/drivers/gpu/drm/xe/xe_gt_debug.h
-index 689fb6481..aa57fcbc3 100644
+index d5a13e8667c4..1f5d3d692660 100644
 --- a/drivers/gpu/drm/xe/xe_gt_debug.h
 +++ b/drivers/gpu/drm/xe/xe_gt_debug.h
-@@ -11,11 +11,15 @@
+@@ -10,6 +10,7 @@
+ #include <linux/math.h>
  
- struct xe_eu_attentions;
  struct xe_gt;
 +struct xe_guc;
  
- #define XE_GT_ATTENTION_TIMEOUT_MS 150
+ #define XE_GT_EU_ATT_ROWS 2u
  
- unsigned int xe_gt_eu_att_regs(struct xe_gt *gt);
+@@ -28,4 +29,22 @@ int xe_gt_eu_attention_bitmap_size(struct xe_gt *gt);
+ int xe_gt_eu_attention_bitmap(struct xe_gt *gt, u8 *bits,
+ 			      unsigned int bitmap_size);
  
++#if IS_ENABLED(CONFIG_DRM_XE_EUDEBUG)
++
 +int xe_gt_debug_init(struct xe_gt *gt);
 +void xe_gt_debug_reset(struct xe_gt *gt);
-+
- int xe_gt_eu_threads_needing_attention(struct xe_gt *gt);
- int xe_gt_foreach_dss_group_instance(struct xe_gt *gt,
- 				     int (*fn)(struct xe_gt *gt,
-@@ -35,4 +39,7 @@ int xe_gt_eu_attentions_read(struct xe_gt *gt,
- 
- unsigned int xe_eu_attentions_xor_count(const struct xe_eu_attentions *a,
- 					const struct xe_eu_attentions *b);
-+
++void xe_gt_debug_clear_notify_queue(struct xe_guc *guc, u32 guc_id, u32 count);
 +int xe_guc_eu_kernel_debug_event_handler(struct xe_guc *guc, u32 *msg, u32 len);
 +
++#else
++#include <linux/errno.h>
++
++static inline int xe_gt_debug_init(struct xe_gt *gt) { return 0; }
++static inline void xe_gt_debug_reset(struct xe_gt *gt) { }
++static inline void xe_gt_debug_clear_notify_queue(struct xe_guc *guc, u32 guc_id, u32 count) { }
++static inline int xe_guc_eu_kernel_debug_event_handler(struct xe_guc *guc, u32 *msg, u32 len)
++{
++	return -EOPNOTSUPP;
++}
++#endif /* IS_ENABLED(CONFIG_DRM_XE_EUDEBUG) */
  #endif
 diff --git a/drivers/gpu/drm/xe/xe_gt_types.h b/drivers/gpu/drm/xe/xe_gt_types.h
-index ee2b6bf70..a2373681c 100644
+index c00a7c171f80..784a5c0e5941 100644
 --- a/drivers/gpu/drm/xe/xe_gt_types.h
 +++ b/drivers/gpu/drm/xe/xe_gt_types.h
-@@ -282,6 +282,43 @@ struct xe_gt {
+@@ -282,6 +282,48 @@ struct xe_gt {
  		u32 paging_logical_mask;
  	} usm;
  
-+	/** @eudebug: EU Debugger pagefault handling support */
++#if IS_ENABLED(CONFIG_DRM_XE_EUDEBUG)
++	/** @eudebug: EU Debugger pagefault handling support from GuC notifications. */
 +	struct {
 +		/** @eudebug.notify_wq: eudebug notification work queue, unbound, high priority */
 +		struct workqueue_struct *notify_wq;
@@ -967,51 +1212,53 @@ index ee2b6bf70..a2373681c 100644
 +			 * moved by G2H handler (producer).
 +			 */
 +			u16 head;
++			/** @eudebug.notify_queue.last_guc_id: guc_id the worker is relaying */
++			u32 last_guc_id;
++			/**
++			 * @eudebug.notify_queue.last_guc_id_valid: @last_guc_id not
++			 * released and no gt reset meanwhile
++			 */
++			bool last_guc_id_valid;
 +			/** @eudebug.notify_queue.lock: protects eudebug notify queue */
 +			spinlock_t lock;
 +			/** @eudebug.notify_queue.worker: to send eudebug events */
 +			struct work_struct worker;
 +		} notify_queue;
-+		/**
-+		 * @eudebug.gt_reset_work: eudebug reset work for that gt.
-+		 */
-+		struct work_struct gt_reset_work;
 +	} eudebug;
++#endif /* CONFIG_DRM_XE_EUDEBUG */
 +
  	/** @ordered_wq: used to serialize GT resets and TDRs */
  	struct workqueue_struct *ordered_wq;
  
-@@ -426,17 +463,6 @@ struct xe_gt {
- 	/** @eu_stall: EU stall counters subsystem per gt info */
- 	struct xe_eu_stall_gt *eu_stall;
- 
--#if IS_ENABLED(CONFIG_DRM_XE_EUDEBUG)
--	/**
--	 * @eudebug: Worker to finalize eudebug pagefault on gt reset.
--	 */
--	struct {
--		/**
--		 * @eudebug.gt_reset_work: eudebug reset work for that gt.
--		 */
--		struct work_struct gt_reset_work;
--	} eudebug;
--#endif
- 	/** @initialized: GT is initialized */
- 	bool initialized;
- };
 diff --git a/drivers/gpu/drm/xe/xe_guc_ct.c b/drivers/gpu/drm/xe/xe_guc_ct.c
-index 0636cb48b..4fa28c2f2 100644
+index eaba393d0420..9ab7a9f96ace 100644
 --- a/drivers/gpu/drm/xe/xe_guc_ct.c
 +++ b/drivers/gpu/drm/xe/xe_guc_ct.c
-@@ -21,6 +21,7 @@
+@@ -20,7 +20,9 @@
+ #include "xe_bo.h"
  #include "xe_devcoredump.h"
  #include "xe_device.h"
++#include "xe_eudebug.h"
  #include "xe_gt.h"
 +#include "xe_gt_debug.h"
  #include "xe_gt_printk.h"
  #include "xe_gt_sriov_pf_control.h"
  #include "xe_gt_sriov_pf_monitor.h"
-@@ -1864,6 +1865,9 @@ static int process_g2h_msg(struct xe_guc_ct *ct, u32 *msg, u32 len)
+@@ -1579,8 +1581,11 @@ static int guc_ct_send_recv(struct xe_guc_ct *ct, const u32 *action, u32 len,
+ 			ret = xe_wedged(ct_to_xe(ct)) ? -ENOTRECOVERABLE : -ECANCELED;
+ 			goto unlock;
+ 		}
+-		xe_gt_err(gt, "H2G request %#x failed: error %#x hint %#x\n",
+-			  action[0], g2h_fence.error, g2h_fence.hint);
++		if (xe_eudebug_g2h_fail_acceptable(gt, action[0], g2h_fence.error))
++			xe_gt_dbg(gt, "GuC EU kernel debug action not allowed\n");
++		else
++			xe_gt_err(gt, "H2G request %#x failed: error %#x hint %#x\n",
++				  action[0], g2h_fence.error, g2h_fence.hint);
+ 		ret = -EIO;
+ 	}
+ 
+@@ -1864,6 +1869,9 @@ static int process_g2h_msg(struct xe_guc_ct *ct, u32 *msg, u32 len)
  	case XE_GUC_ACTION_PAGE_RECLAMATION_DONE:
  		ret = xe_guc_page_reclaim_done_handler(guc, payload, adj_len);
  		break;
@@ -1022,10 +1269,10 @@ index 0636cb48b..4fa28c2f2 100644
  		ret = xe_guc_relay_process_guc2pf(&guc->relay, hxg, hxg_len);
  		break;
 diff --git a/drivers/gpu/drm/xe/xe_guc_submit.c b/drivers/gpu/drm/xe/xe_guc_submit.c
-index b3fb7abc7..30920ef9f 100644
+index 94b3ef274969..e9db2be8ed3b 100644
 --- a/drivers/gpu/drm/xe/xe_guc_submit.c
 +++ b/drivers/gpu/drm/xe/xe_guc_submit.c
-@@ -21,6 +21,7 @@
+@@ -22,11 +22,13 @@
  #include "xe_bo.h"
  #include "xe_devcoredump.h"
  #include "xe_device.h"
@@ -1033,65 +1280,156 @@ index b3fb7abc7..30920ef9f 100644
  #include "xe_exec_queue.h"
  #include "xe_force_wake.h"
  #include "xe_gpu_scheduler.h"
-@@ -1023,9 +1024,16 @@ int xe_guc_action_eu_kernel_debug(struct xe_guc *guc, u32 id, u32 cmd)
+ #include "xe_gt.h"
+ #include "xe_gt_clock.h"
++#include "xe_gt_debug.h"
+ #include "xe_gt_printk.h"
+ #include "xe_guc.h"
+ #include "xe_guc_capture.h"
+@@ -405,6 +407,8 @@ static void __release_guc_id(struct xe_guc *guc, struct xe_exec_queue *q,
+ 		xa_erase(&guc->submission_state.exec_queue_lookup,
+ 			 q->guc->id + i);
+ 
++	xe_gt_debug_clear_notify_queue(guc, q->guc->id, q->width);
++
+ 	xe_guc_id_mgr_release_locked(&guc->submission_state.idm,
+ 				     q->guc->id, q->width);
+ 
+@@ -1018,7 +1022,7 @@ static u32 xe_hwe_guc_logical_to_submit_mask(struct xe_hw_engine *hwe, u32 logic
+ 	return logical_mask;
+ }
+ 
+-static int guc_action_eu_kernel_debug(struct xe_guc *guc, u32 id, u32 cmd)
++int xe_guc_action_eu_kernel_debug(struct xe_guc *guc, u32 id, u32 cmd)
+ {
+ 	const u32 action[] = {
+ 		XE_GUC_ACTION_EU_KERNEL_DEBUG,
+@@ -1026,9 +1030,16 @@ static int guc_action_eu_kernel_debug(struct xe_guc *guc, u32 id, u32 cmd)
  		cmd,
  		0, /* reserved */
  	};
 +	int ret;
-+
+ 
+-	return xe_guc_ct_send(&guc->ct, action,
+-			      ARRAY_SIZE(action), 0, 0);
 +	if (cmd == XE_GUC_EU_KERNEL_DEBUG_ENABLE)
 +		ret = xe_guc_ct_send(&guc->ct,
 +				     action, ARRAY_SIZE(action), 0, 0);
 +	else
 +		ret = xe_guc_ct_send_block(&guc->ct,
 +					   action, ARRAY_SIZE(action));
- 
--	return xe_guc_ct_send(&guc->ct, action,
--			      ARRAY_SIZE(action), 0, 0);
++
 +	return ret;
  }
  
  static void set_eu_kernel_debug(struct xe_exec_queue *q)
-@@ -1105,8 +1113,10 @@ static void register_exec_queue(struct xe_exec_queue *q, int ctx_type)
- 	if (xe_exec_queue_is_multi_queue_secondary(q))
- 		guc_exec_queue_send_cgp_sync(q, CGP_SYNC_REGISTRATION);
+@@ -1037,8 +1048,8 @@ static void set_eu_kernel_debug(struct xe_exec_queue *q)
+ 	struct xe_gt *gt = guc_to_gt(guc);
+ 	int ret;
  
--	if (xe_exec_queue_is_debuggable(q))
-+	if (xe_exec_queue_is_debuggable(q)) {
-+		xe_assert(xe, exec_queue_registered(q));
- 		set_eu_kernel_debug(q);
-+	}
- }
+-	ret = guc_action_eu_kernel_debug(guc, q->guc->id,
+-					 XE_GUC_EU_KERNEL_DEBUG_ENABLE);
++	ret = xe_guc_action_eu_kernel_debug(guc, q->guc->id,
++					    XE_GUC_EU_KERNEL_DEBUG_ENABLE);
  
- static u32 wq_space_until_wrap(struct xe_exec_queue *q)
+ 	if (ret)
+ 		xe_gt_err_ratelimited(gt,
+diff --git a/drivers/gpu/drm/xe/xe_guc_submit.h b/drivers/gpu/drm/xe/xe_guc_submit.h
+index f450b53e04f6..cd455d8b43b1 100644
+--- a/drivers/gpu/drm/xe/xe_guc_submit.h
++++ b/drivers/gpu/drm/xe/xe_guc_submit.h
+@@ -58,4 +58,5 @@ bool xe_guc_has_registered_mlrc_queues(struct xe_guc *guc);
+ 
+ int xe_guc_contexts_hwsp_rebase(struct xe_guc *guc, void *scratch);
+ 
++int xe_guc_action_eu_kernel_debug(struct xe_guc *guc, u32 id, u32 cmd);
+ #endif
+diff --git a/include/uapi/drm/xe_drm.h b/include/uapi/drm/xe_drm.h
+index 750141aa734d..b8fbaed4cd55 100644
+--- a/include/uapi/drm/xe_drm.h
++++ b/include/uapi/drm/xe_drm.h
+@@ -1481,8 +1481,8 @@ struct drm_xe_vm_get_property {
+  *    enable render color cache keying on BTP+BTI instead of just BTI
+  *    (only valid for render queues).
+  *  - %DRM_XE_EXEC_QUEUE_SET_PROPERTY_EUDEBUG - Make the queue debuggable
+- *    by an EU debugger. The queue runs in runalone mode, one engine at
+- *    a time, with a preemption timeout of 0. Fails with -EINVAL unless
++ *    by an EU debugger. The queue runs in runalone mode (up to Xe3), one engine
++ *    at a time, with a preemption timeout of 0. Fails with -EINVAL unless
+  *    the value is exactly %DRM_XE_EXEC_QUEUE_EUDEBUG_FLAG_ENABLE and the
+  *    queue is a width 1 render or compute queue on a VM created with
+  *    %DRM_XE_VM_CREATE_FLAG_FAULT_MODE,
 diff --git a/include/uapi/drm/xe_drm_eudebug.h b/include/uapi/drm/xe_drm_eudebug.h
-index 40cb2b446..e60639b81 100644
+index 69e78cec1b5b..57b8a65ccf08 100644
 --- a/include/uapi/drm/xe_drm_eudebug.h
 +++ b/include/uapi/drm/xe_drm_eudebug.h
-@@ -40,6 +40,7 @@ struct drm_xe_eudebug_event {
- #define DRM_XE_EUDEBUG_EVENT_METADATA		9
- #define DRM_XE_EUDEBUG_EVENT_VM_BIND_OP_METADATA 10
- #define DRM_XE_EUDEBUG_EVENT_PAGEFAULT		11
-+#define DRM_XE_EUDEBUG_EVENT_SYNC_HOST		12
+@@ -91,6 +91,8 @@ struct drm_xe_eudebug_event {
+ #define DRM_XE_EUDEBUG_EVENT_VM_BIND_OP_DEBUG_DATA	5
+ #define DRM_XE_EUDEBUG_EVENT_VM_BIND_UFENCE	6
+ #define DRM_XE_EUDEBUG_EVENT_EU_ATTENTION	7
++/* 8 is reserved for DRM_XE_EUDEBUG_EVENT_PAGEFAULT */
++#define DRM_XE_EUDEBUG_EVENT_SYNC_HOST		9
  
+ 	/** @flags: Flags */
  	__u16 flags;
- #define DRM_XE_EUDEBUG_EVENT_CREATE		(1 << 0)
-@@ -92,6 +93,7 @@ struct drm_xe_eudebug_eu_control {
+@@ -430,21 +432,33 @@ struct drm_xe_eudebug_vm_open {
+  *  will instruct hardware to stop all threads on EUs
+  *  for exec_queue:lrc. This command takes no bitmask, so
+  *  :c:member:`drm_xe_eudebug_eu_control.bitmask_size`
+- *  must be set to zero.
++ *  must be set to zero. From Xe3p the GuC may refuse to
++ *  interrupt a context it has not run yet, which fails
++ *  with -EINVAL and can be retried.
+  *
+  * *DRM_XE_EUDEBUG_EU_CONTROL_CMD_STOPPED*
+  *  returns the bitmask for threads that are
+- *  in so called attention state.
++ *  in so called attention state. Not supported from
++ *  Xe3p, where it fails with -EINVAL.
+  *
+  * *DRM_XE_EUDEBUG_EU_CONTROL_CMD_RESUME*
+  *  resumes the threads whose bit is set in the bitmask.
++ *  From Xe3p it resumes all stopped threads of the
++ *  exec_queue:lrc, the bitmask is ignored and
++ *  :c:member:`drm_xe_eudebug_eu_control.bitmask_size`
++ *  is set to zero on return.
+  *
++ * *DRM_XE_EUDEBUG_EU_CONTROL_CMD_UNLOCK*
++ *  unlocks the threads stopped with
++ *  *DRM_XE_EUDEBUG_EU_CONTROL_CMD_INTERRUPT_ALL*.
++ *  Supported from Xe3p only, fails with -EINVAL before.
+  */
+ struct drm_xe_eudebug_eu_control {
+ 	/** @cmd: Command for execution units */
  #define DRM_XE_EUDEBUG_EU_CONTROL_CMD_INTERRUPT_ALL	0
  #define DRM_XE_EUDEBUG_EU_CONTROL_CMD_STOPPED		1
  #define DRM_XE_EUDEBUG_EU_CONTROL_CMD_RESUME		2
 +#define DRM_XE_EUDEBUG_EU_CONTROL_CMD_UNLOCK		3
  	__u32 cmd;
- 	__u32 flags;
  
-@@ -275,6 +277,13 @@ struct drm_xe_eudebug_event_pagefault {
+ 	/** @flags: Flags, must be set to zero */
+@@ -517,6 +531,27 @@ struct drm_xe_eudebug_event_eu_attention {
  	__u8 bitmask[];
  };
  
++/**
++ * struct drm_xe_eudebug_event_sync_host - SYNC_HOST
++ *
++ * This message delivers information that for given @exec_queue_handle and
++ * @lrc_handle Thread(s) has been stopped due to breakpoint, interrupt,
++ * pagefault or exception. Unlike attention event, which is state triggered,
++ * this event is generated only on state transition. Therefore, one or few
++ * events may arrive and after that no future reminders about stopped threads
++ * shall be expected.
++ */
 +struct drm_xe_eudebug_event_sync_host {
++	/** @base: base event */
 +	struct drm_xe_eudebug_event base;
-+	__u64 client_handle;
++
++	/** @exec_queue_handle: Exec queue handle for the sync_host */
 +	__u64 exec_queue_handle;
++
++	/** @lrc_handle: LRC handle for the sync_host */
 +	__u64 lrc_handle;
 +};
 +

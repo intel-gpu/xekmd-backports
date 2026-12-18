@@ -40,6 +40,13 @@ This format provides direct traceability to the Xe KMD Backport and OOT-backport
 
 | Release version | Source | SHA | Commit header |
 |---|---|---|---|
+| `xebr_v7.3.32_261118.21` | | | |
+| | oot-backport/main | [`6b4e97410`](<https://github.com/intel-gpu/xekmd-backports/commit/6b4e97410086122769e06505cc3065f004c6b674>) | autotools/m4: Remove duplicate MIGRATE_VMA_SELECT_COMPOUND m4 file |
+| | ML v1 | [Patchwork](<https://patchwork.freedesktop.org/series/179728/#rev1>) | &#91;TEMP&#93; drm/xe/eu_stall: Disable TDL clk gating during EU stall sampling |
+| | ML v1 | [Patchwork](<https://patchwork.freedesktop.org/patch/778198/?series=181061&rev=1>) | &#91;TEMP&#93; drm/xe/eu_stall: Disable TDL clk gating during EU stall sampling |
+| | ML v1 | [Patchwork](<https://patchwork.freedesktop.org/patch/778197/?series=181061&rev=1>) | &#91;TEMP&#93; drm/xe/eu_stall: Don't clear the buffer address when disabling EU stall |
+| | ML v1 | [Patchwork](<https://patchwork.freedesktop.org/patch/778199/?series=181061&rev=1>) | &#91;TEMP&#93; drm/xe/mcr: Add a function for multicast Read-Modify-Write |
+| | ML v1 | [Patchwork](<https://patchwork.freedesktop.org/patch/781733/?series=182027&rev=1>) | &#91;TEMP&#93; drm/xe/wa: Implement Wa_15019958655 |
 | `xebr_v7.3.31_261118.20` | | | |
 | | linux-next | [`d3f1b058a`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=d3f1b058a77d1754d469ea4eaf43e754d43cdc4c>) | &#91;TEMP&#93; drm/xe/ggtt: invalidate engine GGTT TLBs for multi-queue GTs |
 | | linux-next | [`4b89c9188`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=4b89c9188b1d0bbdc7b0e2f3531eeef9e2732ec8>) | drm/xe/ggtt: Report GGTT errors using structured logging |

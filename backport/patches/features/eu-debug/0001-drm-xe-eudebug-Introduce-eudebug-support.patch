@@ -81,10 +81,10 @@ Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
  create mode 100644 include/uapi/drm/xe_drm_eudebug.h
 
 diff --git a/drivers/gpu/drm/xe/Kconfig b/drivers/gpu/drm/xe/Kconfig
-index 4d7dcaff2..78d467366 100644
+index 0d87251c5d7c..3f8841e00db5 100644
 --- a/drivers/gpu/drm/xe/Kconfig
 +++ b/drivers/gpu/drm/xe/Kconfig
-@@ -129,6 +129,16 @@ config DRM_XE_FORCE_PROBE
+@@ -144,6 +144,16 @@ config DRM_XE_FORCE_PROBE
  
  	  Use "!*" to block the probe of the driver for all known devices.
  
@@ -102,10 +102,10 @@ index 4d7dcaff2..78d467366 100644
  depends on DRM_XE
  depends on EXPERT
 diff --git a/drivers/gpu/drm/xe/Makefile b/drivers/gpu/drm/xe/Makefile
-index d26a324ed..aa16a83bf 100644
+index 10dffed09f63..6eb62f7aff9c 100644
 --- a/drivers/gpu/drm/xe/Makefile
 +++ b/drivers/gpu/drm/xe/Makefile
-@@ -158,6 +158,7 @@ xe-y += xe_bb.o \
+@@ -160,6 +160,7 @@ xe-y += xe_bb.o \
  xe-$(CONFIG_I2C)	+= xe_i2c.o \
  			   xe_amc.o
  
@@ -114,10 +114,10 @@ index d26a324ed..aa16a83bf 100644
  xe-$(CONFIG_DRM_GPUSVM) += xe_userptr.o
  
 diff --git a/drivers/gpu/drm/xe/xe_device.c b/drivers/gpu/drm/xe/xe_device.c
-index 373fe4e80..83d726e73 100644
+index a707be9cdd51..7dcc5fab690b 100644
 --- a/drivers/gpu/drm/xe/xe_device.c
 +++ b/drivers/gpu/drm/xe/xe_device.c
-@@ -33,6 +33,7 @@
+@@ -34,6 +34,7 @@
  #include "xe_dma_buf.h"
  #include "xe_drm_client.h"
  #include "xe_drv.h"
@@ -125,7 +125,7 @@ index 373fe4e80..83d726e73 100644
  #include "xe_exec.h"
  #include "xe_exec_queue.h"
  #include "xe_force_wake.h"
-@@ -121,6 +122,8 @@ static int xe_file_open(struct drm_device *dev, struct drm_file *file)
+@@ -124,6 +125,8 @@ static int xe_file_open(struct drm_device *dev, struct drm_file *file)
  		put_task_struct(task);
  	}
  
@@ -134,7 +134,7 @@ index 373fe4e80..83d726e73 100644
  	return 0;
  }
  
-@@ -174,6 +177,8 @@ static void xe_file_close(struct drm_device *dev, struct drm_file *file)
+@@ -177,6 +180,8 @@ static void xe_file_close(struct drm_device *dev, struct drm_file *file)
  
  	guard(xe_pm_runtime)(xe);
  
@@ -143,7 +143,7 @@ index 373fe4e80..83d726e73 100644
  	/*
  	 * No need for exec_queue.lock here as there is no contention for it
  	 * when FD is closing as IOCTLs presumably can't be modifying the
-@@ -222,6 +227,7 @@ static const struct drm_ioctl_desc xe_ioctls[] = {
+@@ -220,6 +225,7 @@ static const struct drm_ioctl_desc xe_ioctls[] = {
  			  DRM_RENDER_ALLOW),
  	DRM_IOCTL_DEF_DRV(XE_VM_GET_PROPERTY, xe_vm_get_property_ioctl,
  			  DRM_RENDER_ALLOW),
@@ -151,7 +151,7 @@ index 373fe4e80..83d726e73 100644
  };
  
  static long xe_drm_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
-@@ -463,6 +469,8 @@ static void xe_device_destroy(struct drm_device *dev, void *dummy)
+@@ -464,6 +470,8 @@ static void xe_device_destroy(struct drm_device *dev, void *dummy)
  {
  	struct xe_device *xe = to_xe_device(dev);
  
@@ -160,7 +160,7 @@ index 373fe4e80..83d726e73 100644
  	xe_bo_dev_fini(&xe->bo_device);
  
  	if (xe->preempt_fence_wq)
-@@ -591,6 +599,8 @@ int xe_device_init_early(struct xe_device *xe)
+@@ -596,6 +604,8 @@ int xe_device_init_early(struct xe_device *xe)
  	if (err)
  		return err;
  
@@ -170,10 +170,10 @@ index 373fe4e80..83d726e73 100644
  						       WQ_MEM_RECLAIM);
  	xe->ordered_wq = alloc_ordered_workqueue("xe-ordered-wq", 0);
 diff --git a/drivers/gpu/drm/xe/xe_device_types.h b/drivers/gpu/drm/xe/xe_device_types.h
-index eb2e137c7..cc7293ef7 100644
+index a731cce169e0..5f60c3a14cf5 100644
 --- a/drivers/gpu/drm/xe/xe_device_types.h
 +++ b/drivers/gpu/drm/xe/xe_device_types.h
-@@ -327,6 +327,17 @@ struct xe_device {
+@@ -322,6 +322,17 @@ struct xe_device {
  		struct workqueue_struct *wq;
  	} sriov;
  
@@ -191,7 +191,7 @@ index eb2e137c7..cc7293ef7 100644
  	/** @usm: unified memory state */
  	struct {
  		/** @usm.asid_to_vm: convert an ASID to VM */
-@@ -626,6 +637,23 @@ struct xe_device {
+@@ -623,6 +634,23 @@ struct xe_device {
  	atomic_t g2g_test_count;
  #endif
  
@@ -215,7 +215,7 @@ index eb2e137c7..cc7293ef7 100644
  	/* private: */
  
  #if IS_ENABLED(CONFIG_DRM_XE_DISPLAY)
-@@ -701,6 +729,14 @@ struct xe_file {
+@@ -698,6 +726,14 @@ struct xe_file {
  
  	/** @refcount: ref count of this xe file */
  	struct kref refcount;
@@ -232,7 +232,7 @@ index eb2e137c7..cc7293ef7 100644
  #endif
 diff --git a/drivers/gpu/drm/xe/xe_eudebug.c b/drivers/gpu/drm/xe/xe_eudebug.c
 new file mode 100644
-index 000000000..79b25f6bb
+index 000000000000..79b25f6bb5be
 --- /dev/null
 +++ b/drivers/gpu/drm/xe/xe_eudebug.c
 @@ -0,0 +1,1138 @@
@@ -1376,7 +1376,7 @@ index 000000000..79b25f6bb
 +}
 diff --git a/drivers/gpu/drm/xe/xe_eudebug.h b/drivers/gpu/drm/xe/xe_eudebug.h
 new file mode 100644
-index 000000000..5928a39a0
+index 000000000000..5928a39a031c
 --- /dev/null
 +++ b/drivers/gpu/drm/xe/xe_eudebug.h
 @@ -0,0 +1,47 @@
@@ -1429,7 +1429,7 @@ index 000000000..5928a39a0
 +#endif /* _XE_EUDEBUG_H_ */
 diff --git a/drivers/gpu/drm/xe/xe_eudebug_types.h b/drivers/gpu/drm/xe/xe_eudebug_types.h
 new file mode 100644
-index 000000000..37c81c939
+index 000000000000..37c81c9390d5
 --- /dev/null
 +++ b/drivers/gpu/drm/xe/xe_eudebug_types.h
 @@ -0,0 +1,172 @@
@@ -1606,18 +1606,18 @@ index 000000000..37c81c939
 +
 +#endif /* _XE_EUDEBUG_TYPES_H_ */
 diff --git a/drivers/gpu/drm/xe/xe_vm.c b/drivers/gpu/drm/xe/xe_vm.c
-index e08928268..4ec05aa22 100644
+index f286e4da891b..cfa696b982ea 100644
 --- a/drivers/gpu/drm/xe/xe_vm.c
 +++ b/drivers/gpu/drm/xe/xe_vm.c
-@@ -26,6 +26,7 @@
- #include "xe_bo.h"
+@@ -27,6 +27,7 @@
+ #include "xe_cpu_bind.h"
  #include "xe_device.h"
  #include "xe_drm_client.h"
 +#include "xe_eudebug.h"
  #include "xe_exec_queue.h"
  #include "xe_gt.h"
  #include "xe_migrate.h"
-@@ -2193,6 +2194,8 @@ int xe_vm_create_ioctl(struct drm_device *dev, void *data,
+@@ -2199,6 +2200,8 @@ int xe_vm_create_ioctl(struct drm_device *dev, void *data,
  
  	args->vm_id = id;
  
@@ -1626,7 +1626,7 @@ index e08928268..4ec05aa22 100644
  	return 0;
  
  err_close_and_put:
-@@ -2224,8 +2227,10 @@ int xe_vm_destroy_ioctl(struct drm_device *dev, void *data,
+@@ -2230,8 +2233,10 @@ int xe_vm_destroy_ioctl(struct drm_device *dev, void *data,
  		xa_erase(&xef->vm.xa, args->vm_id);
  	mutex_unlock(&xef->vm.lock);
  
@@ -1639,7 +1639,7 @@ index e08928268..4ec05aa22 100644
  	return err;
  }
 diff --git a/include/uapi/drm/xe_drm.h b/include/uapi/drm/xe_drm.h
-index 578f0c1eb..13a104261 100644
+index 578f0c1eb43e..13a104261b44 100644
 --- a/include/uapi/drm/xe_drm.h
 +++ b/include/uapi/drm/xe_drm.h
 @@ -110,6 +110,7 @@ extern "C" {
@@ -1686,7 +1686,7 @@ index 578f0c1eb..13a104261 100644
  #endif
 diff --git a/include/uapi/drm/xe_drm_eudebug.h b/include/uapi/drm/xe_drm_eudebug.h
 new file mode 100644
-index 000000000..d926d3736
+index 000000000000..d926d3736032
 --- /dev/null
 +++ b/include/uapi/drm/xe_drm_eudebug.h
 @@ -0,0 +1,59 @@

@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Lukasz Laguna <lukasz.laguna@intel.com>
+Date: Fri, 27 Nov 2026 14:02:18 +0100
+Subject: [PATCH] drm/xe/guc: Tear down exec queues on VF FLR prepare
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+xe_guc_flr_prepare() returns early if the GuC firmware is not loadable.
+This check excludes VFs, where the GuC firmware is preloaded by the PF,
+so their exec queues would not be torn down during FLR preparation.
+Check whether GuC submission is enabled instead. This is done only for
+consistency, as it's currently always true.
+
+Signed-off-by: Lukasz Laguna <lukasz.laguna@intel.com>
+Reviewed-by: Piotr Piórkowski <piotr.piorkowski@intel.com>
+Link: https://patch.msgid.link/20261127130219.1201179-2-lukasz.laguna@intel.com
+Signed-off-by: Piotr Piórkowski <piotr.piorkowski@intel.com>
+(cherry-picked from commit d312b3f50ffcf5607a8cffd7f87f6a68440d2b63 linux-next)
+Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
+---
+ drivers/gpu/drm/xe/xe_guc.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_guc.c b/drivers/gpu/drm/xe/xe_guc.c
+index fe3381602a82..00df83460022 100644
+--- a/drivers/gpu/drm/xe/xe_guc.c
++++ b/drivers/gpu/drm/xe/xe_guc.c
+@@ -1771,7 +1771,7 @@ void xe_guc_sanitize(struct xe_guc *guc)
+  */
+ void xe_guc_flr_prepare(struct xe_guc *guc)
+ {
+-	if (!xe_uc_fw_is_loadable(&guc->fw))
++	if (!xe_device_uc_enabled(guc_to_xe(guc)))
+ 		return;
+ 
+ 	xe_guc_submit_stop(guc);
+-- 
+2.43.0
+

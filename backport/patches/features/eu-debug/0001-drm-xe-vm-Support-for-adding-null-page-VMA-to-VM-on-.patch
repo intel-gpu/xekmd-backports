@@ -30,14 +30,14 @@ Signed-off-by: Maciej Patelczyk <maciej.patelczyk@intel.com>
 Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
 ---
  drivers/gpu/drm/xe/xe_vm.c | 126 ++++++++++++++++++++++++++++++++++++-
- drivers/gpu/drm/xe/xe_vm.h |   5 ++
- 2 files changed, 129 insertions(+), 2 deletions(-)
+ drivers/gpu/drm/xe/xe_vm.h |   4 ++
+ 2 files changed, 128 insertions(+), 2 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/xe_vm.c b/drivers/gpu/drm/xe/xe_vm.c
-index 3a20e85b2..dc2c2459c 100644
+index 62177a5ab..fbe7100d8 100644
 --- a/drivers/gpu/drm/xe/xe_vm.c
 +++ b/drivers/gpu/drm/xe/xe_vm.c
-@@ -1288,7 +1288,31 @@ static void xe_vm_assert_write_mode_or_garbage_collector(struct xe_vm *vm)
+@@ -1349,7 +1349,31 @@ static void xe_vm_assert_write_mode_or_garbage_collector(struct xe_vm *vm)
  			lockdep_is_held_type(&vm->svm.garbage_collector.lock, 0)));
  }
  
@@ -70,7 +70,7 @@ index 3a20e85b2..dc2c2459c 100644
  {
  	struct xe_vm *vm = xe_vma_vm(vma);
  	struct xe_bo *bo = xe_vma_bo(vma);
-@@ -1384,7 +1408,24 @@ xe_vm_find_overlapping_vma(struct xe_vm *vm, u64 start, u64 range)
+@@ -1445,7 +1469,24 @@ xe_vm_find_overlapping_vma(struct xe_vm *vm, u64 start, u64 range)
  	return gpuva ? gpuva_to_vma(gpuva) : NULL;
  }
  
@@ -96,9 +96,9 @@ index 3a20e85b2..dc2c2459c 100644
  {
  	int err;
  
-@@ -5268,3 +5309,84 @@ void xe_vm_remove_exec_queue(struct xe_vm *vm, struct xe_exec_queue *q)
- 	}
- 	up_write(&vm->exec_queues.lock);
+@@ -5253,3 +5294,84 @@ struct xe_pt *xe_vm_pt_root(struct xe_vm *vm, u8 tile_id)
+ 
+ 	return vm->pt_root[0];
  }
 +
 +/**
@@ -182,14 +182,13 @@ index 3a20e85b2..dc2c2459c 100644
 +	xe_vma_destroy_late(vma);
 +}
 diff --git a/drivers/gpu/drm/xe/xe_vm.h b/drivers/gpu/drm/xe/xe_vm.h
-index 4b6064457..8be26051b 100644
+index 06138c3c4..d3534d91b 100644
 --- a/drivers/gpu/drm/xe/xe_vm.h
 +++ b/drivers/gpu/drm/xe/xe_vm.h
-@@ -438,4 +438,9 @@ static inline struct drm_exec *xe_vm_validation_exec(struct xe_vm *vm)
- 	((READ_ONCE(tile_present) & ~READ_ONCE(tile_invalidated)) & BIT((tile)->id))
+@@ -441,4 +441,8 @@ void xe_vma_mem_attr_copy(struct xe_vma_mem_attr *to, struct xe_vma_mem_attr *fr
  
- void xe_vma_mem_attr_copy(struct xe_vma_mem_attr *to, struct xe_vma_mem_attr *from);
-+
+ struct xe_pt *xe_vm_pt_root(struct xe_vm *vm, u8 tile_id);
+ 
 +int xe_vm_insert_vma(struct xe_vm *vm, struct xe_vma *vma);
 +struct xe_vma *xe_vm_create_null_vma(struct xe_vm *vm, u64 addr);
 +void xe_vm_destroy_vma(struct xe_vma *vma);

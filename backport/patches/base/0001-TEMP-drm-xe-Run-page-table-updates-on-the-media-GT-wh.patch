@@ -31,18 +31,18 @@ Signed-off-by: Pravalika Gurram <pravalika.gurram@intel.com>
  4 files changed, 57 insertions(+), 20 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/xe_exec_queue.c b/drivers/gpu/drm/xe/xe_exec_queue.c
-index 6f1bc5e96..23ec72fcb 100644
+index 724ccaf8486e..606435cb0efd 100644
 --- a/drivers/gpu/drm/xe/xe_exec_queue.c
 +++ b/drivers/gpu/drm/xe/xe_exec_queue.c
-@@ -27,6 +27,7 @@
- #include "xe_macros.h"
- #include "xe_migrate.h"
- #include "xe_pm.h"
-+#include "xe_tile.h"
- #include "xe_trace.h"
+@@ -31,6 +31,7 @@
+ #include "xe_uc_fw.h"
  #include "xe_vm.h"
  #include "xe_pxp.h"
-@@ -606,7 +607,7 @@ struct xe_exec_queue *xe_exec_queue_create_bind(struct xe_device *xe,
++#include "xe_tile.h"
+ #include "prelim/xe_eudebug.h"
+ 
+ /**
+@@ -645,7 +646,7 @@ struct xe_exec_queue *xe_exec_queue_create_bind(struct xe_device *xe,
  						struct xe_vm *user_vm,
  						u32 flags, u64 extensions)
  {
@@ -51,7 +51,7 @@ index 6f1bc5e96..23ec72fcb 100644
  	struct xe_exec_queue *q;
  	struct xe_vm *migrate_vm;
  
-@@ -624,7 +625,7 @@ struct xe_exec_queue *xe_exec_queue_create_bind(struct xe_device *xe,
+@@ -663,7 +664,7 @@ struct xe_exec_queue *xe_exec_queue_create_bind(struct xe_device *xe,
  					 flags, extensions);
  	} else {
  		q = xe_exec_queue_create_class(xe, gt, migrate_vm,
@@ -61,7 +61,7 @@ index 6f1bc5e96..23ec72fcb 100644
  	}
  	xe_vm_put(migrate_vm);
 diff --git a/drivers/gpu/drm/xe/xe_gt.c b/drivers/gpu/drm/xe/xe_gt.c
-index 75331cb3e..947e85bf0 100644
+index cb3b503565c1..2cd9663f49c3 100644
 --- a/drivers/gpu/drm/xe/xe_gt.c
 +++ b/drivers/gpu/drm/xe/xe_gt.c
 @@ -66,6 +66,7 @@
@@ -72,7 +72,7 @@ index 75331cb3e..947e85bf0 100644
  #include "xe_tlb_inval.h"
  #include "xe_tuning.h"
  #include "xe_uc.h"
-@@ -700,10 +701,12 @@ static int gt_init_with_all_forcewake(struct xe_gt *gt)
+@@ -713,10 +714,12 @@ static int gt_init_with_all_forcewake(struct xe_gt *gt)
  		}
  	}
  
@@ -90,7 +90,7 @@ index 75331cb3e..947e85bf0 100644
  			return err;
  	}
 diff --git a/drivers/gpu/drm/xe/xe_migrate.c b/drivers/gpu/drm/xe/xe_migrate.c
-index 77e4e40f7..fe2679eef 100644
+index 98c07dd67cde..d970164b6b35 100644
 --- a/drivers/gpu/drm/xe/xe_migrate.c
 +++ b/drivers/gpu/drm/xe/xe_migrate.c
 @@ -40,6 +40,7 @@
@@ -101,7 +101,7 @@ index 77e4e40f7..fe2679eef 100644
  #include "xe_trace_bo.h"
  #include "xe_validation.h"
  #include "xe_vm.h"
-@@ -300,7 +301,7 @@ static void xe_migrate_prepare_vm(struct xe_tile *tile, struct xe_migrate *m,
+@@ -329,7 +330,7 @@ static void xe_migrate_prepare_vm(struct xe_tile *tile, struct xe_migrate *m,
  		if (xe->info.has_usm) {
  			xe_tile_assert(tile, xe_bo_size(batch) == SZ_1M);
  
@@ -110,7 +110,7 @@ index 77e4e40f7..fe2679eef 100644
  			m->usm_batch_base_ofs = m->batch_base_ofs + SZ_1M;
  			xe_tile_assert(tile, xe_bo_size(batch) == SZ_512K);
  
-@@ -321,7 +322,7 @@ static void xe_migrate_prepare_vm(struct xe_tile *tile, struct xe_migrate *m,
+@@ -350,7 +351,7 @@ static void xe_migrate_prepare_vm(struct xe_tile *tile, struct xe_migrate *m,
  		m->batch_base_ofs = xe_migrate_vram_ofs(xe, batch_addr, false);
  
  		if (xe->info.has_usm) {
@@ -119,7 +119,7 @@ index 77e4e40f7..fe2679eef 100644
  			batch_addr = xe_bo_addr(batch, 0, XE_PAGE_SIZE);
  			m->usm_batch_base_ofs = xe_migrate_vram_ofs(xe, batch_addr, false);
  		}
-@@ -480,7 +481,7 @@ static int xe_migrate_lock_prepare_vm(struct xe_tile *tile, struct xe_migrate *m
+@@ -545,7 +546,7 @@ int xe_migrate_reinit(struct xe_migrate *m)
  int xe_migrate_init(struct xe_migrate *m)
  {
  	struct xe_tile *tile = m->tile;
@@ -128,7 +128,7 @@ index 77e4e40f7..fe2679eef 100644
  	struct xe_device *xe = tile_to_xe(tile);
  	struct xe_vm *vm;
  	int err;
-@@ -496,8 +497,8 @@ int xe_migrate_init(struct xe_migrate *m)
+@@ -561,8 +562,8 @@ int xe_migrate_init(struct xe_migrate *m)
  		goto err_out;
  
  	if (xe->info.has_usm) {
@@ -139,7 +139,7 @@ index 77e4e40f7..fe2679eef 100644
  
  		if (!hwe0 || !logical_mask) {
  			err = -EINVAL;
-@@ -514,8 +515,8 @@ int xe_migrate_init(struct xe_migrate *m)
+@@ -579,8 +580,8 @@ int xe_migrate_init(struct xe_migrate *m)
  					    EXEC_QUEUE_FLAG_MIGRATE |
  					    EXEC_QUEUE_FLAG_LOW_LATENCY, 0);
  	} else {
@@ -150,7 +150,7 @@ index 77e4e40f7..fe2679eef 100644
  						  EXEC_QUEUE_FLAG_KERNEL |
  						  EXEC_QUEUE_FLAG_MIGRATE, 0);
  	}
-@@ -858,7 +859,7 @@ static u32 xe_migrate_ccs_copy(struct xe_migrate *m,
+@@ -923,7 +924,7 @@ static u32 xe_migrate_ccs_copy(struct xe_migrate *m,
  			       u64 dst_ofs, bool dst_is_indirect, u32 dst_size,
  			       u64 ccs_ofs, bool copy_ccs)
  {
@@ -159,7 +159,7 @@ index 77e4e40f7..fe2679eef 100644
  	u32 flush_flags = 0;
  
  	if (!copy_ccs && dst_is_indirect) {
-@@ -902,7 +903,7 @@ static struct dma_fence *__xe_migrate_copy(struct xe_migrate *m,
+@@ -974,7 +975,7 @@ static struct dma_fence *__xe_migrate_copy(struct xe_migrate *m,
  					   bool copy_only_ccs,
  					   bool is_vram_resolve)
  {
@@ -168,7 +168,7 @@ index 77e4e40f7..fe2679eef 100644
  	struct xe_device *xe = gt_to_xe(gt);
  	struct dma_fence *fence = NULL;
  	u64 size = xe_bo_size(src_bo);
-@@ -1199,7 +1200,7 @@ int xe_migrate_ccs_rw_copy(struct xe_tile *tile, struct xe_exec_queue *q,
+@@ -1270,7 +1271,7 @@ int xe_migrate_ccs_rw_copy(struct xe_tile *tile, struct xe_exec_queue *q,
  	bool dst_is_pltt = read_write == XE_SRIOV_VF_CCS_WRITE_CTX;
  	struct ttm_resource *src = new_mem;
  	struct xe_migrate *m = tile->migrate;
@@ -177,7 +177,7 @@ index 77e4e40f7..fe2679eef 100644
  	u32 batch_size, batch_size_allocated;
  	struct xe_device *xe = gt_to_xe(gt);
  	struct xe_res_cursor src_it, ccs_it;
-@@ -1401,7 +1402,7 @@ struct dma_fence *xe_migrate_vram_copy_chunk(struct xe_bo *vram_bo, u64 vram_off
+@@ -1472,7 +1473,7 @@ struct dma_fence *xe_migrate_vram_copy_chunk(struct xe_bo *vram_bo, u64 vram_off
  {
  	struct xe_device *xe = xe_bo_device(vram_bo);
  	struct xe_tile *tile = vram_bo->tile;
@@ -186,7 +186,7 @@ index 77e4e40f7..fe2679eef 100644
  	struct xe_migrate *m = tile->migrate;
  	struct dma_fence *fence = NULL;
  	struct ttm_resource *vram = vram_bo->ttm.resource;
-@@ -1619,7 +1620,7 @@ struct dma_fence *xe_migrate_clear(struct xe_migrate *m,
+@@ -1689,7 +1690,7 @@ struct dma_fence *xe_migrate_clear(struct xe_migrate *m,
  	bool clear_vram = mem_type_is_vram(dst->mem_type);
  	bool clear_bo_data = XE_MIGRATE_CLEAR_FLAG_BO_DATA & clear_flags;
  	bool clear_ccs = XE_MIGRATE_CLEAR_FLAG_CCS_DATA & clear_flags;
@@ -195,7 +195,7 @@ index 77e4e40f7..fe2679eef 100644
  	struct xe_device *xe = gt_to_xe(gt);
  	bool clear_only_system_ccs = false;
  	struct dma_fence *fence = NULL;
-@@ -2313,7 +2314,7 @@ static struct dma_fence *xe_migrate_vram(struct xe_migrate *m,
+@@ -2390,7 +2391,7 @@ static struct dma_fence *xe_migrate_vram(struct xe_migrate *m,
  					 struct dma_fence *deps,
  					 const enum xe_migrate_copy_dir dir)
  {
@@ -204,7 +204,7 @@ index 77e4e40f7..fe2679eef 100644
  	struct xe_device *xe = gt_to_xe(gt);
  	bool use_usm_batch = xe->info.has_usm;
  	struct dma_fence *fence = NULL;
-@@ -2793,7 +2794,7 @@ int xe_migrate_debug_ccs_overlap(struct xe_migrate *m,
+@@ -2869,7 +2870,7 @@ int xe_migrate_debug_ccs_overlap(struct xe_migrate *m,
  				 bool write_to_ccs)
  {
  	struct xe_device *xe = tile_to_xe(m->tile);
@@ -214,7 +214,7 @@ index 77e4e40f7..fe2679eef 100644
  	struct xe_bb *bb;
  	struct xe_sched_job *job;
 diff --git a/drivers/gpu/drm/xe/xe_tile.h b/drivers/gpu/drm/xe/xe_tile.h
-index a2a2c0e93..f35b675f7 100644
+index a2a2c0e936b8..f35b675f7a20 100644
 --- a/drivers/gpu/drm/xe/xe_tile.h
 +++ b/drivers/gpu/drm/xe/xe_tile.h
 @@ -6,6 +6,7 @@

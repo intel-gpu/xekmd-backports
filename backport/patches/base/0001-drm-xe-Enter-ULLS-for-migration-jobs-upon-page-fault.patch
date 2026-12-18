@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Matthew Brost <matthew.brost@intel.com>
+Date: Fri, 25 Sep 2026 13:15:24 -0700
+Subject: [PATCH] drm/xe: Enter ULLS for migration jobs upon page fault or SVM
+ prefetch
+
+Call xe_migrate_ulls_enter upon page fault or SVM prefetch in an
+effort speed up these critical paths.
+
+Signed-off-by: Matthew Brost <matthew.brost@intel.com>
+Reviewed-by: Shuicheng Lin <shuicheng.lin@intel.com>
+Reviewed-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Reviewed-by: Maarten Lankhorst <dev@lankhorst.se>
+Link: https://patch.msgid.link/20260925201526.1355279-23-matthew.brost@intel.com
+(cherry-picked from commit 085d8f468f4943cae4dbe881fef287dbd2e7f805 linux-next)
+Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
+---
+ drivers/gpu/drm/xe/xe_pagefault.c | 3 +++
+ drivers/gpu/drm/xe/xe_vm.c        | 4 +++-
+ 2 files changed, 6 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_pagefault.c b/drivers/gpu/drm/xe/xe_pagefault.c
+index b11976a76f50..b11dcccecfce 100644
+--- a/drivers/gpu/drm/xe/xe_pagefault.c
++++ b/drivers/gpu/drm/xe/xe_pagefault.c
+@@ -14,6 +14,7 @@
+ #include "xe_gt_types.h"
+ #include "xe_gt_stats.h"
+ #include "xe_log.h"
++#include "xe_migrate.h"
+ #include "xe_pagefault.h"
+ #include "xe_pagefault_types.h"
+ #include "xe_pm.h"
+@@ -280,6 +281,8 @@ static int xe_pagefault_service(struct xe_pagefault *pf)
+ 	if (IS_ERR(vm))
+ 		return PTR_ERR(vm);
+ 
++	xe_migrate_ulls_enter(gt_to_tile(gt)->migrate);
++
+ 	down_read(&vm->lock);
+ 
+ 	if (xe_vm_is_closed(vm)) {
+diff --git a/drivers/gpu/drm/xe/xe_vm.c b/drivers/gpu/drm/xe/xe_vm.c
+index 7dfda6548ccb..f286e4da891b 100644
+--- a/drivers/gpu/drm/xe/xe_vm.c
++++ b/drivers/gpu/drm/xe/xe_vm.c
+@@ -2572,8 +2572,10 @@ vm_bind_ioctl_ops_create(struct xe_vm *vm, struct xe_vma_ops *vops,
+ 			ctx.devmem_possible = IS_DGFX(vm->xe) &&
+ 					      IS_ENABLED(CONFIG_DRM_XE_PAGEMAP);
+ 
+-			for_each_tile(tile, vm->xe, id)
++			for_each_tile(tile, vm->xe, id) {
++				xe_migrate_ulls_enter(tile->migrate);
+ 				tile_mask |= 0x1 << id;
++			}
+ 
+ 			if (prefetch_region == DRM_XE_CONSULT_MEM_ADVISE_PREF_LOC) {
+ 				dpagemap = xe_vma_resolve_pagemap(vma,
+-- 
+2.43.0
+

@@ -38,6 +38,21 @@ usedefconfig:
 	@$(MAKE) -C kconf conf
 	@./kconf/conf --defconfig=defconfig Kconfig
 
+.PHONY: updateconfig
+updateconfig:
+ifeq ($(DISABLE_VSEC), 1)
+	@if grep -qE '^CPTCFG_INTEL_(VSEC|PMT_[A-Z_]+)=' .config; then		\
+		echo "BUILD_CONFIG=$(BUILD_CONFIG): disabling PMT/VSEC modules"	;\
+		sed -i -E 's/^(CPTCFG_INTEL_(VSEC|PMT_[A-Z_]+))=.*/# \1 is not set/' .config ;\
+		vsec_h=$(KLIB_BUILD)/include/linux/intel_vsec.h			;\
+		if grep -qs read_discovery $$vsec_h && grep -qs write_reg $$vsec_h; then \
+			echo "  Xe uses the base kernel PMT/VSEC"			;\
+		else								\
+			echo "  Base kernel lacks the Xe PMT/VSEC API, Xe is built without PMT/VSEC support" ;\
+		fi								;\
+	fi
+endif
+
 .PHONY: savedefconfig
 savedefconfig:
 	@$(MAKE) -C kconf conf

@@ -33,6 +33,23 @@ TARGET_KERNEL_NAME=$(shell echo $(KLIB_BUILD) | cut -d "/" -f 4 2>/dev/null || e
 
 export KLIB KLIB_BUILD BACKPORT_DIR KMODDIR KMODPATH_ARG TARGET_KERNEL_NAME
 
+#
+# Build config variants, selected with BUILD_CONFIG=<variant>
+#   disablevsec : skip PMT/VSEC modules, use the base kernel's PMT/VSEC drivers
+#
+BUILD_CONFIG_VARIANT := disablevsec
+
+ifneq ($(BUILD_CONFIG),)
+ifeq ($(filter $(BUILD_CONFIG),$(BUILD_CONFIG_VARIANT)),)
+$(error Invalid BUILD_CONFIG=$(BUILD_CONFIG), supported: $(BUILD_CONFIG_VARIANT))
+endif
+endif
+
+export DISABLE_VSEC=0
+ifeq ($(BUILD_CONFIG), disablevsec)
+DISABLE_VSEC=1
+endif
+
 
 # Packaging targets Available
 #
@@ -53,6 +70,11 @@ BIN_PKG_TARGETS :=
 .PHONY: default
 default:
 	@$(MAKE) modules
+
+# BUILD_CONFIG is validated when this Makefile is parsed
+.PHONY: check-build-config
+check-build-config:
+	@:
 
 .PHONY: mrproper
 mrproper:
@@ -136,6 +158,9 @@ mrproper:
 		echo " done."								;\
 	fi										;\
 	echo "$(AUTOCONF_MD5)" > .kernel_autoconf_md5
+ifneq ("$(wildcard .config)","")
+	@$(MAKE) -f Makefile.real updateconfig
+endif
 	@$(MAKE) -f Makefile.real "$@"
 
 .PHONY: defconfig-help
@@ -182,6 +207,9 @@ help: defconfig-help
 	@echo "Architecture specific targets:"
 	@echo "  install         - Install modules"
 	@echo "  uninstall       - Uninstall modules"
+	@echo ""
+	@echo "Build config variants (BUILD_CONFIG=<variant>):"
+	@echo "  disablevsec     - Skip PMT/VSEC modules, use base kernel PMT/VSEC"
 	@echo ""
 	@echo "Execute "make" or "make all" to build all targets marked with [*]"
 else

@@ -66,6 +66,16 @@ obj-$(CPTCFG_DRM_GPUSVM) += drm_gpusvm_helper.o
 drm_gpusvm_helper-y := drivers/gpu/drm/drm_gpusvm.o
 drm_gpusvm_helper-$(CONFIG_ZONE_DEVICE) += drivers/gpu/drm/drm_pagemap.o drivers/gpu/drm/drm_pagemap_util.o
 endif
+# When PMT/VSEC is not built here, Xe uses the base kernel's PMT/VSEC if it has the
+# Xe callback API; otherwise the repo headers stub out PMT/VSEC registration in Xe.
+ifeq ($(CPTCFG_INTEL_VSEC),)
+VSEC_KERNEL_HDR := $(KLIB_BUILD)/include/linux/intel_vsec.h
+ifeq ($(shell grep -qs read_discovery $(VSEC_KERNEL_HDR) && grep -qs write_reg $(VSEC_KERNEL_HDR) && echo y),)
+NOSTDINC_FLAGS += -I$(M)/include/vsec
+endif
+else
+NOSTDINC_FLAGS += -I$(M)/include/vsec
+endif
 obj-$(CPTCFG_INTEL_VSEC) += drivers/platform/x86/intel/
 obj-$(CPTCFG_MFD_INTEL_PMT) += drivers/platform/x86/intel/
 #mtd

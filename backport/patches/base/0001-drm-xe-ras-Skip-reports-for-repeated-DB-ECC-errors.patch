@@ -23,15 +23,17 @@ Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
 Signed-off-by: Akanksha Hotta <akanksha.hotta@intel.com>
 
 ---
- drivers/gpu/drm/xe/xe_ras.c | 36 ++++++++++++++++++++++++++++------------
- 1 file changed, 26 insertions(+), 10 deletions(-)
+ drivers/gpu/drm/xe/xe_ras.c | 37 +++++++++++++++++++++++++++----------
+ 1 file changed, 27 insertions(+), 10 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/xe_ras.c b/drivers/gpu/drm/xe/xe_ras.c
-index 148353db5655..4c0ac21a114a 100644
+index 818fc9ad86d84..69f11828e2a29 100644
 --- a/drivers/gpu/drm/xe/xe_ras.c
 +++ b/drivers/gpu/drm/xe/xe_ras.c
-@@ -373,11 +373,11 @@ static int handle_page_offline(struct xe_device *xe, u64 page_address,
+@@ -355,14 +355,14 @@ static int handle_page_offline(struct xe_device *xe, u64 page_address, bool noti
  	case -EEXIST:
+ 		xe_dbg(xe, "[RAS]: Repeated error on already soft-offlined page address 0x%llx\n",
+ 		       page_address);
 -		if (xa_load(&state->offlined_pages, page_address >> XE_PTE_SHIFT))
 +		if (xa_load(&state->offlined_pages, page_address >> XE_PTE_SHIFT)) {
  			action = XE_RAS_PAGE_ACTION_REMOVE;
@@ -48,7 +50,10 @@ index 148353db5655..4c0ac21a114a 100644
 +		}
  		break;
  	case -ENOMEM:
-@@ -571,3 +571,14 @@ static inline bool is_local_sw_error(u8 uncorr_type, u8 fault_code)
+ 	default:
+@@ -564,6 +564,17 @@ static void ras_send_error_event(struct xe_device *xe, u8 severity, u8 component
+ 	xe_drm_ras_event(xe, drm_component, drm_severity, value);
+ }
  
 +static bool is_page_hard_offlined(struct xe_device *xe, const struct xe_ras_error_array *arr)
 +{
@@ -63,23 +68,28 @@ index 148353db5655..4c0ac21a114a 100644
 +
  static inline bool is_local_sw_error(u8 uncorr_type, u8 fault_code)
  {
-@@ -669,3 +680,4 @@ static u8 handle_device_memory_errors(struct xe_device *xe, struct xe_ras_error_array *arr)
+ 	return uncorr_type == LOCAL_UNCORR_ERROR &&
+@@ -653,6 +664,7 @@ static u8 handle_device_memory_errors(struct xe_device *xe, struct xe_ras_error_
+ {
  	struct xe_ras_memory_error *info = (void *)arr->details;
  	u8 cper_sev = ras_sev_to_cper_sev(arr->counter.common.severity);
 +	bool page_was_hard_offlined;
  	int ret;
-@@ -703,1 +715,2 @@ static u8 handle_device_memory_errors(struct xe_device *xe, struct xe_ras_error_array *arr)
+ 
+ 	/*
+@@ -689,8 +701,10 @@ static u8 handle_device_memory_errors(struct xe_device *xe, struct xe_ras_error_
+ 			break;
+ 		}
+ 
 +		page_was_hard_offlined = is_page_hard_offlined(xe, arr);
  		ret = handle_page_offline(xe, info->sw_address, true);
-@@ -704,4 +717,5 @@ static u8 handle_device_memory_errors(struct xe_device *xe, struct xe_ras_error_array *arr)
 -		xe_log_comp(xe, ret ? cper_sev : CPER_SEV_INFORMATIONAL,
 +		if (!page_was_hard_offlined || ret)
 +			xe_log_comp(xe, ret ? cper_sev : CPER_SEV_INFORMATIONAL,
  			    DEVICE_MEMORY, &arr->counter, sizeof(arr->counter),
  			    "Double-bit ECC error detected at sw address 0x%llx\n",
  			    info->sw_address);
-@@ -898,18 +912,21 @@ enum xe_ras_recovery_action xe_ras_process_errors(struct xe_device *xe)
- 		for (int i = 0; i < response.num_errors && i < XE_RAS_NUM_ERROR_ARR; i++) {
+@@ -883,18 +897,21 @@ enum xe_ras_recovery_action xe_ras_process_errors(struct xe_device *xe)
  			struct xe_ras_error_array *arr = &response.arr[i];
  			enum xe_ras_recovery_action action;
  			u8 component, severity;
@@ -103,6 +113,6 @@ index 148353db5655..4c0ac21a114a 100644
 +			if (!page_was_hard_offlined && !(sent & BIT(component))) {
  				sent |= BIT(component);
  				ras_send_error_event(xe, severity, component);
-
+ 			}
 -- 
 2.43.0

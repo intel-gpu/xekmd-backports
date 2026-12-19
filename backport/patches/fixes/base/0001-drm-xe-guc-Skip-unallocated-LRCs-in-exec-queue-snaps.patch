@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Date: Tue, 15 Dec 2026 17:14:24 +0530
+Subject: [PATCH] drm/xe/guc: Skip unallocated LRCs in exec queue snapshot
+
+Since commit 3c1fa4aa60b1 ("drm/xe: Move queue init before LRC creation"),
+a queue is in exec_queue_lookup before its LRCs are created, and on a
+VF an LRC may be replaced after a migration fixup. Reading guc_info in
+that window makes xe_guc_submit_print() snapshot a NULL or freed LRC:
+
+  BUG: kernel NULL pointer dereference, address: 0000000000000000
+  RIP: 0010:xe_lrc_snapshot_capture+0x58/0x3b0 [xe]
+  Call Trace:
+   xe_guc_exec_queue_snapshot_capture+0x112/0x1d0 [xe]
+   xe_guc_submit_print+0xb4/0x110 [xe]
+
+Capture each LRC under q->lrc_lookup_lock, which xe_exec_queue_set_lrc()
+publishes it under, and skip LRCs that are not set yet.
+
+Fixes: 3c1fa4aa60b1 ("drm/xe: Move queue init before LRC creation")
+Reviewed-by: Matthew Brost <matthew.brost@intel.com>
+Link: https://patch.msgid.link/20261215114423.821391-2-himal.prasad.ghimiray@intel.com
+Signed-off-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+(cherry-picked from commit b6f68cd253fe7a3d89feb9513bca29b0c019d044 drm-xe-next)
+Signed-off-by: SYS SEOS AUTOBACKPORT <sys_seos_autobackport@intel.com>
+---
+ drivers/gpu/drm/xe/xe_guc_submit.c | 7 ++++---
+ 1 file changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_guc_submit.c b/drivers/gpu/drm/xe/xe_guc_submit.c
+index 10a9fc7ac29bb..d49af66c03a39 100644
+--- a/drivers/gpu/drm/xe/xe_guc_submit.c
++++ b/drivers/gpu/drm/xe/xe_guc_submit.c
+@@ -3966,9 +3966,10 @@ xe_guc_exec_queue_snapshot_capture(struct xe_exec_queue *q)
+ 
+ 	if (snapshot->lrc) {
+ 		for (i = 0; i < q->width; ++i) {
+-			struct xe_lrc *lrc = q->lrc[i];
+-
+-			snapshot->lrc[i] = xe_lrc_snapshot_capture(lrc);
++			/* LRCs are created and replaced after the queue is in the lookup */
++			guard(spinlock)(&q->lrc_lookup_lock);
++			snapshot->lrc[i] = q->lrc[i] ?
++				xe_lrc_snapshot_capture(q->lrc[i]) : NULL;
+ 		}
+ 	}
+ 
+-- 
+2.43.0
+

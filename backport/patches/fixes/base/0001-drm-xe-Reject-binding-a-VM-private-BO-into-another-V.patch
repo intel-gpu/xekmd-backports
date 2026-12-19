@@ -1,0 +1,61 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Baoli Zhang <baoli.zhang@linux.intel.com>
+Date: Fri, 18 Dec 2026 14:22:39 +0800
+Subject: [PATCH] drm/xe: Reject binding a VM-private BO into another VM
+
+Syzkaller hit a series of warnings when closing a DRM file:
+
+  WARNING: drivers/gpu/drm/xe/xe_bo.h:210 at xe_vma_destroy+0x727/0xd10 drivers/gpu/drm/xe/xe_vm.c:1271 [xe], CPU#4: syz.0.9641/58278
+  ...
+   xe_vm_close_and_put+0x821/0x1640 drivers/gpu/drm/xe/xe_vm.c:1967 [xe]
+   xe_file_close+0x249/0x350 [xe]
+  ...
+  WARNING: drivers/gpu/drm/drm_gpuvm.c:2143 at drm_gpuva_unlink+0x29b/0x390 drivers/gpu/drm/drm_gpuvm.c:2143 [drm_gpuvm], CPU#4: syz.0.9641/58278
+  WARNING: drivers/gpu/drm/drm_gpuvm.c:1661 at drm_gpuvm_bo_destroy+0x241/0x4d0 drivers/gpu/drm/drm_gpuvm.c:1661 [drm_gpuvm], CPU#4: syz.0.9641/58278
+
+A BO created with a vm_id shares the dma-resv of that VM, and the uAPI
+says such a BO must only ever be bound to that VM. But xe_vm_bind_ioctl()
+does not check this, so the BO can be bound into any other VM of the
+same file. The driver treats a BO with bo->vm set as private to the VM
+it is mapped in, and assumes the VM lock also covers the BO. For
+example, xe_vm_close_and_put() destroys such VMAs holding only the lock
+of the VM being closed. It then unlinks the VMA from the BO and updates
+the BO's VMA counts without holding the BO's dma-resv, which belongs to
+the other VM. Those updates can race with operations on the BO done
+under its own dma-resv, such as binds in the BO's VM or eviction.
+
+Fix this by rejecting the bind with -EINVAL when the BO is private to
+another VM.
+
+Fixes: dd08ebf6c352 ("drm/xe: Introduce a new DRM driver for Intel GPUs")
+Cc: stable@vger.kernel.org
+Signed-off-by: Baoli Zhang <baoli.zhang@linux.intel.com>
+Reviewed-by: Matthew Brost <matthew.brost@intel.com>
+Signed-off-by: Matthew Brost <matthew.brost@intel.com>
+Link: https://patch.msgid.link/20261218062243.106482-2-baoli.zhang@linux.intel.com
+(cherry-picked from commit 4ced6ab3651fa603284dbd9df52ce06e8a708628 drm-xe-next)
+Signed-off-by: SYS SEOS AUTOBACKPORT <sys_seos_autobackport@intel.com>
+---
+ drivers/gpu/drm/xe/xe_vm.c | 6 ++++++
+ 1 file changed, 6 insertions(+)
+
+diff --git a/drivers/gpu/drm/xe/xe_vm.c b/drivers/gpu/drm/xe/xe_vm.c
+index cf9833d187ab8..2d86fec9528ba 100644
+--- a/drivers/gpu/drm/xe/xe_vm.c
++++ b/drivers/gpu/drm/xe/xe_vm.c
+@@ -4575,6 +4575,12 @@ int xe_vm_bind_ioctl(struct drm_device *dev, void *data, struct drm_file *file)
+ 		}
+ 		bos[i] = gem_to_xe_bo(gem_obj);
+ 
++		/* A BO created with a vm_id shares that VM's dma-resv */
++		if (XE_IOCTL_DBG(xe, bos[i]->vm && bos[i]->vm != vm)) {
++			err = -EINVAL;
++			goto put_obj;
++		}
++
+ 		err = xe_vm_bind_ioctl_validate_bo(xe, bos[i], addr, range,
+ 						   obj_offset, pat_index, op,
+ 						   bind_flags);
+-- 
+2.43.0
+

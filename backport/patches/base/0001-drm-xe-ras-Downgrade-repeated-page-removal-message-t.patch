@@ -22,31 +22,25 @@ Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
 Signed-off-by: Akanksha Hotta <akanksha.hotta@intel.com>
 
 ---
- drivers/gpu/drm/xe/xe_ras.c | 7 ++++++-
- 1 file changed, 6 insertions(+), 1 deletion(-)
+ drivers/gpu/drm/xe/xe_ras.c | 5 +++++
+ 1 file changed, 5 insertions(+)
 
 diff --git a/drivers/gpu/drm/xe/xe_ras.c b/drivers/gpu/drm/xe/xe_ras.c
-index 1f41481274f8..148353db5655 100644
+index 2c6ff557be290..818fc9ad86d84 100644
 --- a/drivers/gpu/drm/xe/xe_ras.c
 +++ b/drivers/gpu/drm/xe/xe_ras.c
-@@ -303,11 +303,16 @@ static int send_page_offline_cmd(struct xe_device *xe, u64 page_address,
- 	if (action == XE_RAS_PAGE_ACTION_OFFLINE) {
- 		ret = xa_err(xa_store(&state->offlined_pages,
- 				      page_address >> XE_PTE_SHIFT,
- 				      XE_RAS_PAGE_OFFLINED, GFP_KERNEL));
+@@ -303,6 +303,11 @@ static int send_page_offline_cmd(struct xe_device *xe, u64 page_address,
  		if (ret)
- 			xe_err(xe, "Failed to store offlined page 0x%llx: %d\n", page_address,
- 			       ret);
--	}
+ 			xe_err(xe, "[RAS]: Failed to store offlined page 0x%llx: %d\n",
+ 			       page_address, ret);
 +	} else if (xa_load(&state->offlined_pages, page_address >> XE_PTE_SHIFT)) {
 +		xe_dbg(xe, "[RAS]: Page address 0x%llx already offlined, removed from queue\n",
 +		       page_address);
 +	} else {
 +		xe_info(xe, "[RAS]: Page address 0x%llx removed from queue\n", page_address);
-+	}
+ 	}
  
  	return 0;
- }
 -- 
 2.43.0
 

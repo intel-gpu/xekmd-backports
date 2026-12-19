@@ -1,0 +1,58 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Rodrigo Vivi <rodrigo.vivi@intel.com>
+Date: Wed, 16 Dec 2026 13:58:16 -0500
+Subject: [PATCH] drm/xe/hwmon: Do not read the BMG energy where the PMT
+ telemetry has none
+
+The first BMG PUNIT telemetry, GUIDs 0x1e2f8200 and 0x1e2f8300, has no
+energy samples: where the energy is read, it has ADM_FREQUENCY and other
+ADM samples. The energy attributes are only hidden there because those
+samples happen to read as 0 at probe, and would show them otherwise.
+
+Leave the energy out of the definition of that telemetry, so the energy
+read returns -ENOENT there, and do not warn about it.
+
+Behavior change: on BMG with the first PUNIT telemetry, the energy
+attributes are never shown, instead of being shown if the ADM samples
+read as other than 0 at probe. Nothing changes on the other BMG GUIDs,
+where the energy is defined.
+
+v2 (Rodrigo+LLM):
+ - Log at debug level when the telemetry has no energy (Karthik).
+
+v3 (Rodrigo+LLM):
+ - Add the Fixes tag (Sashiko).
+
+Fixes: 0c5405d3aa4a ("drm/xe/hwmon: Read energy status from PMT")
+Cc: Karthik Poosa <karthik.poosa@intel.com>
+Reviewed-by: Karthik Poosa <karthik.poosa@intel.com>
+Reviewed-by: Michael J. Ruhl <michael.j.ruhl@intel.com>
+Link: https://patch.msgid.link/20261216185802.1920764-30-rodrigo.vivi@intel.com
+Signed-off-by: Rodrigo Vivi <rodrigo.vivi@intel.com>
+Assisted-by: GNAI:gpt-6.1-sol
+(backported from commit e5bb2f798c8c2678e29e927548bd9dc3f7c0f7ec drm-xe-next)
+Signed-off-by: SYS SEOS AUTOBACKPORT <sys_seos_autobackport@intel.com>
+---
+ drivers/gpu/drm/xe/xe_hwmon.c | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_hwmon.c b/drivers/gpu/drm/xe/xe_hwmon.c
+index 717845b7e6a11..a7a001dff4869 100644
+--- a/drivers/gpu/drm/xe/xe_hwmon.c
++++ b/drivers/gpu/drm/xe/xe_hwmon.c
+@@ -614,7 +614,11 @@ xe_hwmon_energy_get(struct xe_hwmon *hwmon, int channel, long *energy)
+ 		ret = xe_pmt_telem_read(hwmon->xe->drm.dev, guid,
+ 					&pmt_val, BMG_ENERGY_STATUS_PMT_OFFSET,	sizeof(pmt_val));
+ 		if (ret != sizeof(pmt_val)) {
+-			drm_warn(&hwmon->xe->drm, "energy read from pmt failed, ret %d\n", ret);
++			if (ret == -ENOENT)
++				drm_dbg(&hwmon->xe->drm, "PMT telemetry of the device has no energy\n");
++			else
++				drm_warn(&hwmon->xe->drm, "energy read from pmt failed, ret %d\n",
++					 ret);
+ 			*energy = 0;
+ 			return ret < 0 ? ret : -EIO;
+ 		}
+-- 
+2.43.0
+

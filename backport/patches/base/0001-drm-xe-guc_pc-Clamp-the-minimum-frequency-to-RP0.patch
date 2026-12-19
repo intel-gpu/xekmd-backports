@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Balasubramani Vivekanandan <balasubramani.vivekanandan@intel.com>
+Date: Mon, 14 Dec 2026 14:01:50 +0530
+Subject: [PATCH] drm/xe/guc_pc: Clamp the minimum frequency to RP0
+
+CRI and BMG platforms set the minimum frequency to BMG_MIN_FREQ. The
+fused RP0 can be lower than BMG_MIN_FREQ. In that case, pc_set_min_freq
+fails to set the frequency to BMG_MIN_FREQ leading to driver load
+failure.
+Clamp the minimum frequency to RP0.
+
+Fixes: 56925d330c598 ("drm/xe/cri: Drop force_probe requirement")
+Reviewed-by: Vinay Belgaumkar <vinay.belgaumkar@intel.com>
+Link: https://patch.msgid.link/20261214083146.2454582-8-balasubramani.vivekanandan@intel.com
+Signed-off-by: Balasubramani Vivekanandan <balasubramani.vivekanandan@intel.com>
+(cherry-picked from commit 8ec0a4d415ef6e1ec44edd2e3386f028e8182f7e linux-next)
+Signed-off-by: Pravalika Gurram <pravalika.gurram@intel.com>
+---
+ drivers/gpu/drm/xe/xe_guc_pc.c | 10 ++++++++--
+ 1 file changed, 8 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_guc_pc.c b/drivers/gpu/drm/xe/xe_guc_pc.c
+index 77defd820dde..9637528a297a 100644
+--- a/drivers/gpu/drm/xe/xe_guc_pc.c
++++ b/drivers/gpu/drm/xe/xe_guc_pc.c
+@@ -944,8 +944,14 @@ static int pc_adjust_freq_bounds(struct xe_guc_pc *pc)
+ 	 * we aren't expecting high power output across board
+ 	 *
+ 	 */
+-	if (pc_needs_min_freq_change(pc) && min_freq < BMG_MIN_FREQ)
+-		min_freq = BMG_MIN_FREQ;
++	if (pc_needs_min_freq_change(pc) && min_freq < BMG_MIN_FREQ) {
++		min_freq = min(BMG_MIN_FREQ, pc->rp0_freq);
++
++		if (pc->rp0_freq < BMG_MIN_FREQ)
++			xe_gt_info(pc_to_gt(pc),
++				   "Minimum frequency is clamped by RP0 to %u MHz\n",
++				   pc->rp0_freq);
++	}
+ 
+ 	if (max_freq != pc_get_max_freq(pc)) {
+ 		ret = pc_set_max_freq(pc, max_freq);
+-- 
+2.43.0
+

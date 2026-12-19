@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Baoli Zhang <baoli.zhang@linux.intel.com>
+Date: Fri, 18 Dec 2026 14:22:40 +0800
+Subject: [PATCH] drm/xe/sync: Do not WARN when a user fence address is not
+ writable
+
+Syzkaller hit a warning in user_fence_worker():
+
+  WARNING: drivers/gpu/drm/xe/xe_sync.c:84 at user_fence_worker+0x347/0x3f0 drivers/gpu/drm/xe/xe_sync.c:84 [xe], CPU#7: kworker/u56:1/14
+  Workqueue: xe-ordered-wq user_fence_worker [xe]
+
+A user fence carries an address in the memory of the process that
+submitted it. When the fence signals, user_fence_worker() writes the
+fence value there with copy_to_user(), and warns if that fails. But the
+address is only checked with get_user() when the fence is created. It
+may not be writable at all, or the process may unmap or write-protect it
+before the fence signals. So any process that can open the render node
+can trigger the warning, but WARN*() must not be used for conditions
+that user space can trigger (see Documentation/process/coding-style.rst).
+
+Fix this by printing a debug message instead, as is already done when
+mmget_not_zero() fails.
+
+Fixes: dd08ebf6c352 ("drm/xe: Introduce a new DRM driver for Intel GPUs")
+Signed-off-by: Baoli Zhang <baoli.zhang@linux.intel.com>
+Reviewed-by: Matthew Brost <matthew.brost@intel.com>
+Signed-off-by: Matthew Brost <matthew.brost@intel.com>
+Link: https://patch.msgid.link/20261218062243.106482-3-baoli.zhang@linux.intel.com
+(cherry-picked from commit 513fb0890d5bd3134d9fff0a58cff518556a91b9 drm-xe-next)
+Signed-off-by: SYS SEOS AUTOBACKPORT <sys_seos_autobackport@intel.com>
+---
+ drivers/gpu/drm/xe/xe_sync.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_sync.c b/drivers/gpu/drm/xe/xe_sync.c
+index 1b6874249ea76..1902c0ded8b5a 100644
+--- a/drivers/gpu/drm/xe/xe_sync.c
++++ b/drivers/gpu/drm/xe/xe_sync.c
+@@ -76,7 +76,7 @@ void xe_sync_ufence_signal(struct xe_user_fence *ufence)
+ 	if (mmget_not_zero(ufence->mm)) {
+ 		kthread_use_mm(ufence->mm);
+ 		if (copy_to_user(ufence->addr, &ufence->value, sizeof(ufence->value)))
+-			XE_WARN_ON("Copy to user failed");
++			drm_dbg(&ufence->xe->drm, "copy_to_user() failed, ufence wasn't signaled\n");
+ 		kthread_unuse_mm(ufence->mm);
+ 		mmput(ufence->mm);
+ 	} else {
+-- 
+2.43.0
+

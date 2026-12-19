@@ -1,0 +1,53 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Date: Thu, 17 Dec 2026 18:42:09 +0530
+Subject: [PATCH] drm/xe/svm: Limit get_pages retries in the SVM page fault
+ handler
+
+For non-atomic faults, __xe_svm_handle_pagefault() retries get_pages
+errors (-EOPNOTSUPP, -EFAULT, -EPERM) with no limit, because
+!ctx.devmem_only is always true. Some of these errors never go away.
+For example, a writable MAP_SHARED memfd that is truncated to 0 bytes
+returns -EFAULT on every attempt. The page fault worker then spins
+while holding vm->lock until the process is killed.
+
+Allow at most 3 get_pages attempts. Atomic faults behave as before,
+because migrate_try_count already limits them to 3 attempts.
+
+Fixes: ab498828fad7 ("drm/xe: Add SVM range invalidation and page fault")
+Cc: Matthew Brost <matthew.brost@intel.com>
+Reviewed-by: Matthew Brost <matthew.brost@intel.com>
+Link: https://patch.msgid.link/20261217131208.1397925-2-himal.prasad.ghimiray@intel.com
+Signed-off-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+(cherry-picked from commit ed6b2915345f3de21af5d807112d8c9bd9c70d7f drm-xe-next)
+Signed-off-by: SYS SEOS AUTOBACKPORT <sys_seos_autobackport@intel.com>
+---
+ drivers/gpu/drm/xe/xe_svm.c | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_svm.c b/drivers/gpu/drm/xe/xe_svm.c
+index 72cd93a949f10..d61fc24e28e55 100644
+--- a/drivers/gpu/drm/xe/xe_svm.c
++++ b/drivers/gpu/drm/xe/xe_svm.c
+@@ -1288,6 +1288,7 @@ static int __xe_svm_handle_pagefault(struct xe_vm *vm, struct xe_vma *vma,
+ 	struct drm_pagemap *dpagemap;
+ 	struct xe_tile *tile = gt_to_tile(gt);
+ 	int migrate_try_count = ctx.devmem_only ? 3 : 1;
++	int get_pages_try_count = 3;
+ 	ktime_t start = xe_gt_stats_ktime_get(), bind_start, get_pages_start;
+ 	int err = 0;
+ 
+@@ -1383,7 +1384,9 @@ static int __xe_svm_handle_pagefault(struct xe_vm *vm, struct xe_vma *vma,
+ 	/* Corner where CPU mappings have changed */
+ 	if (err == -EOPNOTSUPP || err == -EFAULT || err == -EPERM) {
+ 		ctx.timeslice_ms <<= 1;	/* Double timeslice if we have to retry */
+-		if (migrate_try_count > 0 || !ctx.devmem_only) {
++		/* Bound retries: some failures, e.g. SIGBUS on a truncated file, are permanent */
++		if (--get_pages_try_count > 0 &&
++		    (migrate_try_count > 0 || !ctx.devmem_only)) {
+ 			drm_dbg(&vm->xe->drm,
+ 				"Get pages failed, falling back to retrying, asid=%u, gpusvm=%p, errno=%pe\n",
+ 				vm->usm.asid, &vm->svm.gpusvm, ERR_PTR(err));
+-- 
+2.43.0
+

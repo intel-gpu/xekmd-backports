@@ -1,0 +1,74 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Baoli Zhang <baoli.zhang@linux.intel.com>
+Date: Fri, 18 Dec 2026 14:22:42 +0800
+Subject: [PATCH] drm/xe: Fix notifier_lock assert when unbinding a never bound
+ userptr
+
+Syzkaller hit a lockdep assertion on a kernel with CONFIG_PROVE_LOCKING:
+
+  WARNING: drivers/gpu/drm/xe/xe_pt.c:2570 at unbind_op_commit+0x5bc/0x6d0 drivers/gpu/drm/xe/xe_pt.c:2570 [xe], CPU#8: syz.3.6/2788
+  ...
+   op_commit+0x796/0xa30 drivers/gpu/drm/xe/xe_pt.c:2630 [xe]
+   xe_pt_update_ops_run+0xfcf/0x1de0 drivers/gpu/drm/xe/xe_pt.c:2841 [xe]
+   ...
+   xe_vm_bind_ioctl+0x1e81/0x2440 drivers/gpu/drm/xe/xe_vm.c:4105 [xe]
+
+unbind_op_prepare() skips a VMA that isn't bound on the tile, so for a
+userptr it doesn't set needs_svm_lock, and the svm notifier_lock may not
+be taken. But op_commit() calls unbind_op_commit() for the VMA anyway.
+tile_present is already zero there, so it goes on to remove the userptr
+from the invalidated list and asserts that the notifier_lock is held.
+This can happen, for example, when a userptr in a fault mode VM is
+bound without DRM_XE_VM_BIND_FLAG_IMMEDIATE and then unbound, before the
+GPU faults it in, in the same bind ioctl as an operation that does
+update the page tables.
+
+Fix this by touching the userptr state only if the VMA was bound on one
+of the tiles being unbound, which is when unbind_op_prepare() asked for
+the lock. A userptr is only put on the invalidated list in non-fault
+mode, where it is always bound, and xe_userptr_destroy() removes it from
+that list anyway.
+
+Fixes: e8babb280b5e ("drm/xe: Convert multiple bind ops into single job")
+Signed-off-by: Baoli Zhang <baoli.zhang@linux.intel.com>
+Reviewed-by: Matthew Brost <matthew.brost@intel.com>
+Signed-off-by: Matthew Brost <matthew.brost@intel.com>
+Link: https://patch.msgid.link/20261218062243.106482-5-baoli.zhang@linux.intel.com
+Assisted-by: GNAI:gpt-6.1-sol
+(backported from commit df45bafb8e57205bcc1b16c27a0f7c40905d627d drm-xe-next)
+Signed-off-by: SYS SEOS AUTOBACKPORT <sys_seos_autobackport@intel.com>
+---
+ drivers/gpu/drm/xe/xe_pt.c | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_pt.c b/drivers/gpu/drm/xe/xe_pt.c
+index a41108adfc9c3..96a73c0d49a7e 100644
+--- a/drivers/gpu/drm/xe/xe_pt.c
++++ b/drivers/gpu/drm/xe/xe_pt.c
+@@ -2556,6 +2556,8 @@ static void unbind_op_commit(struct xe_vm *vm, struct xe_tile *tile,
+ 			     struct xe_vma *vma, struct dma_fence *fence,
+ 			     struct dma_fence *fence2)
+ {
++	bool was_present = vma->tile_present & BIT(tile->id);
++
+ 	xe_tile_assert(tile, !xe_vma_is_cpu_addr_mirror(vma));
+ 
+ 	if (!xe_vma_has_no_bo(vma) && !xe_vma_bo(vma)->vm) {
+@@ -2572,7 +2574,13 @@ static void unbind_op_commit(struct xe_vm *vm, struct xe_tile *tile,
+ 	vma->tile_present &= ~BIT(tile->id);
+ 	if (!vma->tile_present) {
+ 		list_del_init(&vma->combined_links.rebind);
+-		if (xe_vma_is_userptr(vma)) {
++		/*
++		 * If the VMA wasn't bound on any of these tiles,
++		 * unbind_op_prepare() skipped it and the svm notifier_lock may
++		 * not be held. A userptr that isn't bound has nothing to
++		 * remove here.
++		 */
++		if (was_present && xe_vma_is_userptr(vma)) {
+ 			xe_svm_assert_held_read_or_inject_write(vm);
+ 
+ 			spin_lock(&vm->userptr.invalidated_lock);
+-- 
+2.43.0
+

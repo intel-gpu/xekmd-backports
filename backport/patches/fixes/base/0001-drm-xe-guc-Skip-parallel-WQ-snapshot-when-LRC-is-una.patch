@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Date: Thu, 17 Dec 2026 17:52:52 +0530
+Subject: [PATCH] drm/xe/guc: Skip parallel WQ snapshot when LRC is unallocated
+
+guc_exec_queue_wq_snapshot_capture() reads the parallel work queue via
+q->lrc[0] without q->lrc_lookup_lock or a NULL check. Reading guc_info
+for a parallel queue before xe_exec_queue_set_lrc() publishes q->lrc[0],
+or while a VF migration fixup replaces it, can dereference a NULL or
+freed LRC.
+
+Capture the parallel WQ under q->lrc_lookup_lock and skip it when
+q->lrc[0] is not set yet.
+
+Fixes: 3c1fa4aa60b1 ("drm/xe: Move queue init before LRC creation")
+Reviewed-by: Matthew Brost <matthew.brost@intel.com>
+Link: https://patch.msgid.link/20261217122251.1241939-2-himal.prasad.ghimiray@intel.com
+Signed-off-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+(cherry-picked from commit 7f3c8e153cd98b3e6b025e2e016637bab2d467dd drm-xe-next)
+Signed-off-by: SYS SEOS AUTOBACKPORT <sys_seos_autobackport@intel.com>
+---
+ drivers/gpu/drm/xe/xe_guc_submit.c | 9 ++++++---
+ 1 file changed, 6 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_guc_submit.c b/drivers/gpu/drm/xe/xe_guc_submit.c
+index d49af66c03a39..8057325ae05dc 100644
+--- a/drivers/gpu/drm/xe/xe_guc_submit.c
++++ b/drivers/gpu/drm/xe/xe_guc_submit.c
+@@ -3976,9 +3976,12 @@ xe_guc_exec_queue_snapshot_capture(struct xe_exec_queue *q)
+ 	snapshot->schedule_state = atomic_read(&q->guc->state);
+ 	snapshot->exec_queue_flags = q->flags;
+ 
+-	snapshot->parallel_execution = xe_exec_queue_is_parallel(q);
+-	if (snapshot->parallel_execution)
+-		guc_exec_queue_wq_snapshot_capture(q, snapshot);
++	if (xe_exec_queue_is_parallel(q)) {
++		guard(spinlock)(&q->lrc_lookup_lock);
++		snapshot->parallel_execution = !!q->lrc[0];
++		if (snapshot->parallel_execution)
++			guc_exec_queue_wq_snapshot_capture(q, snapshot);
++	}
+ 
+ 	if (xe_exec_queue_is_multi_queue(q)) {
+ 		snapshot->multi_queue.valid = true;
+-- 
+2.43.0
+

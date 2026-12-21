@@ -42,11 +42,11 @@ Signed-off-by: Andrew Morton <akpm@linux-foundation.org>
 (backported from commit 1462872900233e58fb2f9fc8babc24a0d5c03fd9 linux)
 Signed-off-by: Varun Gupta <varun.gupta@intel.com>
 ---
- mm/huge_memory.c | 123 +++++++++++++++++++++++++++++++++++++++---------
+ mm/huge_memory.c | 123 ++++++++++++++++++++++++++++++++++++++---------
  1 file changed, 100 insertions(+), 23 deletions(-)
 
 diff --git a/mm/huge_memory.c b/mm/huge_memory.c
-index 8562f83d7..fef74f173 100644
+index 8562f83d7..8297d558b 100644
 --- a/mm/huge_memory.c
 +++ b/mm/huge_memory.c
 @@ -2097,18 +2097,21 @@ static void __split_huge_pmd_locked(struct vm_area_struct *vma, pmd_t *pmd,
@@ -215,7 +215,7 @@ index 8562f83d7..fef74f173 100644
  		page_remove_rmap(page, vma, true);
  	if (freeze)
  		put_page(page);
-@@ -2354,15 +2422,21 @@ void __split_huge_pmd(struct vm_area_struct *vma, pmd_t *pmd,
+@@ -2316,12 +2384,18 @@ void __split_huge_pmd(struct vm_area_struct *vma, pmd_t *pmd,
  	VM_BUG_ON(freeze && !folio);
  	VM_WARN_ON_ONCE(folio && !folio_test_locked(folio));
  
@@ -231,17 +231,14 @@ index 8562f83d7..fef74f173 100644
 +		 * the passed folio against the entry's folio instead.
  		 */
 -		if (folio && (pmd_migration || folio != page_folio(pmd_page(*pmd))))
-+		if (folio && (pmd_migration ||
-+			      folio != (is_pmd_device_private_entry(*pmd) ?
-+					page_folio(pfn_swap_entry_to_page(pmd_to_swp_entry(*pmd))) :
-+					page_folio(pmd_page(*pmd)))))
++		if (folio &&
++		    folio != ((pmd_migration || is_pmd_device_private_entry(*pmd)) ?
++			      page_folio(pfn_swap_entry_to_page(pmd_to_swp_entry(*pmd))) :
++			      page_folio(pmd_page(*pmd))))
  			goto out;
  		__split_huge_pmd_locked(vma, pmd, range.start, freeze);
  	}
- 
- out:
- 	spin_unlock(ptl);
-@@ -2419,6 +2487,9 @@ static void lru_add_page_tail(struct page *head, struct page *tail,
+@@ -2419,6 +2493,9 @@ static void lru_add_page_tail(struct page *head, struct page *tail,
  	VM_BUG_ON_PAGE(PageLRU(tail), head);
  	lockdep_assert_held(&lruvec->lru_lock);
  

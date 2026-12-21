@@ -97,7 +97,7 @@ diff --git a/drivers/gpu/drm/amd/amdkfd/kfd_migrate.c b/drivers/gpu/drm/amd/amdk
 index 0bb3f80eb..0229c80d3 100644
 --- a/drivers/gpu/drm/amd/amdkfd/kfd_migrate.c
 +++ b/drivers/gpu/drm/amd/amdkfd/kfd_migrate.c
-@@ -566,8 +566,9 @@ svm_migrate_ram_to_vram(struct svm_range *prange, uint32_t best_loc,
+@@ -566,8 +566,9 @@ out:
  	return r < 0 ? r : 0;
  }
  
@@ -108,7 +108,7 @@ index 0bb3f80eb..0229c80d3 100644
  	struct svm_range_bo *svm_bo = page->zone_device_data;
  
  	if (svm_bo) {
-@@ -999,7 +1000,7 @@ static vm_fault_t svm_migrate_to_ram(struct vm_fault *vmf)
+@@ -999,7 +1000,7 @@ out_mmput:
  }
  
  static const struct dev_pagemap_ops svm_migrate_pgmap_ops = {
@@ -118,10 +118,10 @@ index 0bb3f80eb..0229c80d3 100644
  };
  
 diff --git a/drivers/gpu/drm/nouveau/nouveau_dmem.c b/drivers/gpu/drm/nouveau/nouveau_dmem.c
-index b2b9b4a90..4f0b7565a 100644
+index b30acfb89..1092613fc 100644
 --- a/drivers/gpu/drm/nouveau/nouveau_dmem.c
 +++ b/drivers/gpu/drm/nouveau/nouveau_dmem.c
-@@ -107,8 +107,9 @@ unsigned long nouveau_dmem_page_addr(struct page *page)
+@@ -108,8 +108,9 @@ unsigned long nouveau_dmem_page_addr(struct page *page)
  	return chunk->bo->offset + off;
  }
  
@@ -132,7 +132,7 @@ index b2b9b4a90..4f0b7565a 100644
  	struct nouveau_dmem_chunk *chunk = nouveau_page_to_chunk(page);
  	struct nouveau_dmem *dmem = chunk->drm->dmem;
  
-@@ -219,7 +220,7 @@ static vm_fault_t nouveau_dmem_migrate_to_ram(struct vm_fault *vmf)
+@@ -220,7 +221,7 @@ done:
  }
  
  static const struct dev_pagemap_ops nouveau_dmem_pagemap_ops = {
@@ -142,7 +142,7 @@ index b2b9b4a90..4f0b7565a 100644
  };
  
 diff --git a/drivers/pci/p2pdma.c b/drivers/pci/p2pdma.c
-index f97ac18a8..bd2c073f1 100644
+index 09959b2ab..5ee0a8d6d 100644
 --- a/drivers/pci/p2pdma.c
 +++ b/drivers/pci/p2pdma.c
 @@ -192,8 +192,9 @@ static const struct attribute_group p2pmem_group = {
@@ -153,7 +153,7 @@ index f97ac18a8..bd2c073f1 100644
 +static void p2pdma_folio_free(struct folio *folio)
  {
 +	struct page *page = &folio->page;
- 	struct pci_p2pdma_pagemap *pgmap = to_p2p_pgmap(page->pgmap);
+ 	struct pci_p2pdma_pagemap *pgmap = to_p2p_pgmap(page_pgmap(page));
  	/* safe to dereference while a reference is held to the percpu ref */
  	struct pci_p2pdma *p2pdma =
 @@ -206,7 +207,7 @@ static void p2pdma_page_free(struct page *page)
@@ -166,7 +166,7 @@ index f97ac18a8..bd2c073f1 100644
  
  static void pci_p2pdma_release(void *data)
 diff --git a/include/linux/memremap.h b/include/linux/memremap.h
-index 34d39c565..69a72da6b 100644
+index f8c2bb72d..33cfcd7e3 100644
 --- a/include/linux/memremap.h
 +++ b/include/linux/memremap.h
 @@ -76,11 +76,11 @@ enum memory_type {
@@ -185,10 +185,10 @@ index 34d39c565..69a72da6b 100644
  	/*
  	 * Used for private (un-addressable) device memory only.  Must migrate
 diff --git a/lib/test_hmm.c b/lib/test_hmm.c
-index 9796c2ee6..d156fa3d6 100644
+index 6f8d2da9d..f09b63b8c 100644
 --- a/lib/test_hmm.c
 +++ b/lib/test_hmm.c
-@@ -1411,8 +1411,9 @@ static const struct file_operations dmirror_fops = {
+@@ -1412,8 +1412,9 @@ static const struct file_operations dmirror_fops = {
  	.owner		= THIS_MODULE,
  };
  
@@ -199,7 +199,7 @@ index 9796c2ee6..d156fa3d6 100644
  	struct page *rpage = BACKING_PAGE(page);
  	struct dmirror_device *mdevice;
  
-@@ -1475,7 +1476,7 @@ static vm_fault_t dmirror_devmem_fault(struct vm_fault *vmf)
+@@ -1476,7 +1477,7 @@ static vm_fault_t dmirror_devmem_fault(struct vm_fault *vmf)
  }
  
  static const struct dev_pagemap_ops dmirror_devmem_ops = {
@@ -209,7 +209,7 @@ index 9796c2ee6..d156fa3d6 100644
  };
  
 diff --git a/mm/memremap.c b/mm/memremap.c
-index 77efb46a1..a52cde410 100644
+index d063ee6a9..fd19d68bd 100644
 --- a/mm/memremap.c
 +++ b/mm/memremap.c
 @@ -311,8 +311,8 @@ void *memremap_pages(struct dev_pagemap *pgmap, int nid)
@@ -238,8 +238,8 @@ index 77efb46a1..a52cde410 100644
  	unsigned long nr = folio_nr_pages(folio);
  	int i;
  
--	if (WARN_ON_ONCE(!page->pgmap->ops || !page->pgmap->ops->page_free))
-+	if (WARN_ON_ONCE(!page->pgmap->ops || !page->pgmap->ops->folio_free))
+-	if (WARN_ON_ONCE(!page_pgmap(page)->ops || !page_pgmap(page)->ops->page_free))
++	if (WARN_ON_ONCE(!page_pgmap(page)->ops || !page_pgmap(page)->ops->folio_free))
  		return;
  
  	mem_cgroup_uncharge(folio);
@@ -247,11 +247,11 @@ index 77efb46a1..a52cde410 100644
  	 * to clear page->mapping.
  	 */
  	page->mapping = NULL;
--	page->pgmap->ops->page_free(page);
-+	page->pgmap->ops->folio_free(folio);
+-	page_pgmap(page)->ops->page_free(page);
++	page_pgmap(page)->ops->folio_free(folio);
  
- 	if (page->pgmap->type != MEMORY_DEVICE_PRIVATE &&
- 	    page->pgmap->type != MEMORY_DEVICE_COHERENT)
+ 	if (page_pgmap(page)->type != MEMORY_DEVICE_PRIVATE &&
+ 	    page_pgmap(page)->type != MEMORY_DEVICE_COHERENT)
 -- 
 2.43.0
 

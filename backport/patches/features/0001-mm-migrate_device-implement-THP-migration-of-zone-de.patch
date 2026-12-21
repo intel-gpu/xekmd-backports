@@ -1,8 +1,10 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Balbir Singh <balbirs@nvidia.com>
 Date: Wed, 1 Oct 2025 16:56:58 +1000
-Subject: mm/migrate_device: implement THP migration of zone
- device pages
+Subject: mm/migrate_device: implement THP migration of zone device pages
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
 
 MIGRATE_VMA_SELECT_COMPOUND will be used to select THP pages during
 migrate_vma_setup() and MIGRATE_PFN_COMPOUND will make migrating device
@@ -63,11 +65,11 @@ Signed-off-by: Andrew Morton <akpm@linux-foundation.org>
 Signed-off-by: Varun Gupta <varun.gupta@intel.com>
 ---
  include/linux/migrate.h |   2 +
- mm/migrate_device.c     | 472 ++++++++++++++++++++++++++++++++++------
- 2 files changed, 409 insertions(+), 65 deletions(-)
+ mm/migrate_device.c     | 476 ++++++++++++++++++++++++++++++++++------
+ 2 files changed, 413 insertions(+), 65 deletions(-)
 
 diff --git a/include/linux/migrate.h b/include/linux/migrate.h
-index 6a08de54f..6a5d39d02 100644
+index 84bc9b78c..81c688150 100644
 --- a/include/linux/migrate.h
 +++ b/include/linux/migrate.h
 @@ -162,6 +162,7 @@ static inline int migrate_misplaced_page(struct page *page,
@@ -87,7 +89,7 @@ index 6a08de54f..6a5d39d02 100644
  
  struct migrate_vma {
 diff --git a/mm/migrate_device.c b/mm/migrate_device.c
-index 5c607d32a..95e2382e7 100644
+index 10548ca32..c3c598f3e 100644
 --- a/mm/migrate_device.c
 +++ b/mm/migrate_device.c
 @@ -14,6 +14,7 @@
@@ -122,7 +124,7 @@ index 5c607d32a..95e2382e7 100644
  	for (addr = start; addr < end; addr += PAGE_SIZE) {
  		migrate->src[migrate->npages] = MIGRATE_PFN_MIGRATE;
  		migrate->dst[migrate->npages] = 0;
-@@ -103,6 +121,129 @@ static int migrate_vma_split_folio(struct folio *folio,
+@@ -103,6 +121,133 @@ static int migrate_vma_split_folio(struct folio *folio,
  	return 0;
  }
  
@@ -175,7 +177,7 @@ index 5c607d32a..95e2382e7 100644
 +
 +		if (!is_device_private_entry(entry) ||
 +			!(migrate->flags & MIGRATE_VMA_SELECT_DEVICE_PRIVATE) ||
-+			(pfn_swap_entry_to_page(entry)->pgmap->owner != migrate->pgmap_owner)) {
++			(folio->pgmap->owner != migrate->pgmap_owner)) {
 +			spin_unlock(ptl);
 +			return migrate_vma_collect_skip(start, end, walk);
 +		}
@@ -234,8 +236,12 @@ index 5c607d32a..95e2382e7 100644
 +
 +fallback:
 +	spin_unlock(ptl);
-+	if (!folio_test_large(folio))
++	if (!folio_test_large(folio)) {
++		if (fault_folio != folio)
++			folio_unlock(folio);
++		folio_put(folio);
 +		goto done;
++	}
 +	ret = split_folio(folio);
 +	if (fault_folio != folio)
 +		folio_unlock(folio);
@@ -252,12 +258,11 @@ index 5c607d32a..95e2382e7 100644
  static int migrate_vma_collect_pmd(pmd_t *pmdp,
  				   unsigned long start,
  				   unsigned long end,
-@@ -114,45 +255,18 @@ static int migrate_vma_collect_pmd(pmd_t *pmdp,
+@@ -114,45 +259,18 @@ static int migrate_vma_collect_pmd(pmd_t *pmdp,
  	struct mm_struct *mm = vma->vm_mm;
  	unsigned long addr = start, unmapped = 0;
  	spinlock_t *ptl;
-+	struct folio *fault_folio = migrate->fault_page ?
-+		page_folio(migrate->fault_page) : NULL;
++	struct folio *fault_folio;
  	pte_t *ptep;
  
  again:
@@ -266,6 +271,7 @@ index 5c607d32a..95e2382e7 100644
 -
 -	if (pmd_trans_huge(*pmdp)) {
 -		struct page *page;
++	fault_folio = fault_page ? page_folio(fault_page) : NULL;
 +	if (pmd_trans_huge(*pmdp) || !pmd_present(*pmdp)) {
 +		int ret = migrate_vma_collect_huge_pmd(pmdp, start, end, walk, fault_folio);
  
@@ -305,7 +311,7 @@ index 5c607d32a..95e2382e7 100644
  	}
  
  	ptep = pte_offset_map_lock(mm, pmdp, start, &ptl);
-@@ -236,8 +350,7 @@ static int migrate_vma_collect_pmd(pmd_t *pmdp,
+@@ -236,8 +354,7 @@ again:
  			mpfn |= pte_write(pte) ? MIGRATE_PFN_WRITE : 0;
  		}
  
@@ -315,9 +321,9 @@ index 5c607d32a..95e2382e7 100644
  			mpfn = 0;
  			goto next;
  		}
-@@ -404,14 +517,6 @@ static bool migrate_vma_check_page(struct page *page, struct page *fault_page)
+@@ -404,14 +521,6 @@ static bool migrate_vma_check_page(struct page *page, struct page *fault_page)
  	 */
- 	int extra = 1 + (page == fault_page);
+ 	int extra = 1 + (fault_page && page_folio(page) == page_folio(fault_page));
  
 -	/*
 -	 * FIXME support THP (transparent huge page), it is bit more complex to
@@ -330,7 +336,7 @@ index 5c607d32a..95e2382e7 100644
  	/* Page from ZONE_DEVICE have one extra reference */
  	if (is_zone_device_page(page))
  		extra++;
-@@ -440,19 +545,27 @@ static unsigned long migrate_device_unmap(unsigned long *src_pfns,
+@@ -440,19 +549,27 @@ static unsigned long migrate_device_unmap(unsigned long *src_pfns,
  
  	lru_add_drain();
  
@@ -363,7 +369,7 @@ index 5c607d32a..95e2382e7 100644
  				/* Drain CPU's lru cache */
  				lru_add_drain_all();
  				allow_drain = false;
-@@ -461,7 +574,7 @@ static unsigned long migrate_device_unmap(unsigned long *src_pfns,
+@@ -461,7 +578,7 @@ static unsigned long migrate_device_unmap(unsigned long *src_pfns,
  			if (!isolate_lru_page(page)) {
  				src_pfns[i] &= ~MIGRATE_PFN_MIGRATE;
  				restore++;
@@ -372,7 +378,7 @@ index 5c607d32a..95e2382e7 100644
  			}
  
  			/* Drop the reference we took in collect */
-@@ -481,10 +594,12 @@ static unsigned long migrate_device_unmap(unsigned long *src_pfns,
+@@ -481,10 +598,12 @@ static unsigned long migrate_device_unmap(unsigned long *src_pfns,
  
  			src_pfns[i] &= ~MIGRATE_PFN_MIGRATE;
  			restore++;
@@ -386,7 +392,7 @@ index 5c607d32a..95e2382e7 100644
  	}
  
  	for (i = 0; i < npages && restore; i++) {
-@@ -630,6 +745,158 @@ int migrate_vma_setup(struct migrate_vma *args)
+@@ -630,6 +749,158 @@ int migrate_vma_setup(struct migrate_vma *args)
  }
  EXPORT_SYMBOL(migrate_vma_setup);
  
@@ -545,7 +551,7 @@ index 5c607d32a..95e2382e7 100644
  /*
   * This code closely matches the code in:
   *   __handle_mm_fault()
-@@ -640,9 +907,10 @@ EXPORT_SYMBOL(migrate_vma_setup);
+@@ -640,9 +911,10 @@ EXPORT_SYMBOL(migrate_vma_setup);
   */
  static void migrate_vma_insert_page(struct migrate_vma *migrate,
  				    unsigned long addr,
@@ -557,7 +563,7 @@ index 5c607d32a..95e2382e7 100644
  	struct vm_area_struct *vma = migrate->vma;
  	struct mm_struct *mm = vma->vm_mm;
  	bool flush = false;
-@@ -669,8 +937,23 @@ static void migrate_vma_insert_page(struct migrate_vma *migrate,
+@@ -669,8 +941,23 @@ static void migrate_vma_insert_page(struct migrate_vma *migrate,
  	pmdp = pmd_alloc(mm, pudp, addr);
  	if (!pmdp)
  		goto abort;
@@ -583,7 +589,7 @@ index 5c607d32a..95e2382e7 100644
  	if (pte_alloc(mm, pmdp))
  		goto abort;
  	if (unlikely(anon_vma_prepare(vma)))
-@@ -765,22 +1048,23 @@ static void __migrate_device_pages(unsigned long *src_pfns,
+@@ -765,22 +1052,23 @@ static void __migrate_device_pages(unsigned long *src_pfns,
  	unsigned long i;
  	bool notified = false;
  
@@ -610,7 +616,7 @@ index 5c607d32a..95e2382e7 100644
  
  			/*
  			 * The only time there is no vma is when called from
-@@ -798,13 +1082,44 @@ static void __migrate_device_pages(unsigned long *src_pfns,
+@@ -798,13 +1086,44 @@ static void __migrate_device_pages(unsigned long *src_pfns,
  					migrate->pgmap_owner);
  				mmu_notifier_invalidate_range_start(&range);
  			}
@@ -657,7 +663,7 @@ index 5c607d32a..95e2382e7 100644
  		if (is_device_private_page(newpage) ||
  		    is_device_coherent_page(newpage)) {
  			if (mapping) {
-@@ -821,7 +1136,7 @@ static void __migrate_device_pages(unsigned long *src_pfns,
+@@ -821,7 +1140,7 @@ static void __migrate_device_pages(unsigned long *src_pfns,
  				if (!folio_test_anon(folio) ||
  				    !folio_free_swap(folio)) {
  					src_pfns[i] &= ~MIGRATE_PFN_MIGRATE;
@@ -666,7 +672,7 @@ index 5c607d32a..95e2382e7 100644
  				}
  			}
  		} else if (is_zone_device_page(newpage)) {
-@@ -829,7 +1144,7 @@ static void __migrate_device_pages(unsigned long *src_pfns,
+@@ -829,7 +1148,7 @@ static void __migrate_device_pages(unsigned long *src_pfns,
  			 * Other types of ZONE_DEVICE page are not supported.
  			 */
  			src_pfns[i] &= ~MIGRATE_PFN_MIGRATE;
@@ -675,7 +681,7 @@ index 5c607d32a..95e2382e7 100644
  		}
  
  		if (migrate && migrate->fault_page == page)
-@@ -841,6 +1156,8 @@ static void __migrate_device_pages(unsigned long *src_pfns,
+@@ -841,6 +1160,8 @@ static void __migrate_device_pages(unsigned long *src_pfns,
  					page_folio(page), MIGRATE_SYNC_NO_COPY);
  		if (r != MIGRATEPAGE_SUCCESS)
  			src_pfns[i] &= ~MIGRATE_PFN_MIGRATE;
@@ -684,7 +690,7 @@ index 5c607d32a..95e2382e7 100644
  	}
  
  	if (notified)
-@@ -1009,10 +1326,23 @@ static unsigned long migrate_device_pfn_lock(unsigned long pfn)
+@@ -1010,10 +1331,23 @@ static unsigned long migrate_device_pfn_lock(unsigned long pfn)
  int migrate_device_range(unsigned long *src_pfns, unsigned long start,
  			unsigned long npages)
  {
@@ -710,7 +716,7 @@ index 5c607d32a..95e2382e7 100644
  
  	migrate_device_unmap(src_pfns, npages, NULL);
  
-@@ -1030,10 +1360,22 @@ EXPORT_SYMBOL(migrate_device_range);
+@@ -1031,10 +1365,22 @@ EXPORT_SYMBOL(migrate_device_range);
   */
  int migrate_device_pfns(unsigned long *src_pfns, unsigned long npages)
  {

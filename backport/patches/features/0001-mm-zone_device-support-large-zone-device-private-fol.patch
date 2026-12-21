@@ -1,8 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Balbir Singh <balbirs@nvidia.com>
 Date: Wed, 1 Oct 2025 16:56:52 +1000
-Subject: mm/zone_device: support large zone device private
- folios
+Subject: mm/zone_device: support large zone device private folios
 
 Patch series "mm: support device-private THP", v7.
 
@@ -163,10 +162,10 @@ index 59575e242..0bb3f80eb 100644
  
  static void
 diff --git a/drivers/gpu/drm/nouveau/nouveau_dmem.c b/drivers/gpu/drm/nouveau/nouveau_dmem.c
-index 097bd3af0..b2b9b4a90 100644
+index e56340305..b30acfb89 100644
 --- a/drivers/gpu/drm/nouveau/nouveau_dmem.c
 +++ b/drivers/gpu/drm/nouveau/nouveau_dmem.c
-@@ -324,7 +324,7 @@ nouveau_dmem_page_alloc_locked(struct nouveau_drm *drm)
+@@ -325,7 +325,7 @@ nouveau_dmem_page_alloc_locked(struct nouveau_drm *drm)
  			return NULL;
  	}
  
@@ -176,7 +175,7 @@ index 097bd3af0..b2b9b4a90 100644
  }
  
 diff --git a/include/linux/memremap.h b/include/linux/memremap.h
-index 1314d9c5f..34d39c565 100644
+index ce9cbfba8..f8c2bb72d 100644
 --- a/include/linux/memremap.h
 +++ b/include/linux/memremap.h
 @@ -187,7 +187,7 @@ static inline bool folio_is_device_coherent(const struct folio *folio)
@@ -204,10 +203,10 @@ index 1314d9c5f..34d39c565 100644
  static inline void *devm_memremap_pages(struct device *dev,
  		struct dev_pagemap *pgmap)
 diff --git a/lib/test_hmm.c b/lib/test_hmm.c
-index cb50065e3..9796c2ee6 100644
+index a0aa6213b..6f8d2da9d 100644
 --- a/lib/test_hmm.c
 +++ b/lib/test_hmm.c
-@@ -675,7 +675,7 @@ static struct page *dmirror_devmem_alloc_page(struct dmirror_device *mdevice)
+@@ -676,7 +676,7 @@ static struct page *dmirror_devmem_alloc_page(struct dmirror_device *mdevice)
  			goto error;
  	}
  
@@ -217,7 +216,7 @@ index cb50065e3..9796c2ee6 100644
  	return dpage;
  
 diff --git a/mm/memremap.c b/mm/memremap.c
-index bee85560a..77efb46a1 100644
+index 984b320fe..d063ee6a9 100644
 --- a/mm/memremap.c
 +++ b/mm/memremap.c
 @@ -470,19 +470,21 @@ EXPORT_SYMBOL_GPL(get_dev_pagemap);
@@ -228,7 +227,7 @@ index bee85560a..77efb46a1 100644
 +	unsigned long nr = folio_nr_pages(folio);
 +	int i;
 +
- 	if (WARN_ON_ONCE(!page->pgmap->ops || !page->pgmap->ops->page_free))
+ 	if (WARN_ON_ONCE(!page_pgmap(page)->ops || !page_pgmap(page)->ops->page_free))
  		return;
  
 -	mem_cgroup_uncharge(page_folio(page));
@@ -255,8 +254,8 @@ index bee85560a..77efb46a1 100644
  		 */
  		set_page_count(page, 1);
  	else
--		put_dev_pagemap(page->pgmap);
-+		percpu_ref_put_many(&page->pgmap->ref, nr);
+-		put_dev_pagemap(page_pgmap(page));
++		percpu_ref_put_many(&page_pgmap(page)->ref, nr);
  }
  
 -void zone_device_page_init(struct page *page)
@@ -268,8 +267,8 @@ index bee85560a..77efb46a1 100644
  	 * Drivers shouldn't be allocating pages after calling
  	 * memunmap_pages().
  	 */
--	WARN_ON_ONCE(!percpu_ref_tryget_live(&page->pgmap->ref));
-+	WARN_ON_ONCE(!percpu_ref_tryget_many(&page->pgmap->ref, 1 << order));
+-	WARN_ON_ONCE(!percpu_ref_tryget_live(&page_pgmap(page)->ref));
++	WARN_ON_ONCE(!percpu_ref_tryget_many(&page_pgmap(page)->ref, 1 << order));
  	set_page_count(page, 1);
  	lock_page(page);
 +
@@ -279,7 +278,7 @@ index bee85560a..77efb46a1 100644
  EXPORT_SYMBOL_GPL(zone_device_page_init);
  
 diff --git a/mm/rmap.c b/mm/rmap.c
-index 0a88928c4..d4cdc8d76 100644
+index 5859e8802..1af230fb8 100644
 --- a/mm/rmap.c
 +++ b/mm/rmap.c
 @@ -1449,8 +1449,12 @@ void page_remove_rmap(struct page *page, struct vm_area_struct *vma,

@@ -49,9 +49,9 @@ Signed-off-by: Andrew Morton <akpm@linux-foundation.org>
 (backported from commit 4265d67e405a41562634279ca1ededf79fdadcd7 linux)
 Signed-off-by: Varun Gupta <varun.gupta@intel.com>
 ---
- include/linux/huge_mm.h |  2 +
- mm/huge_memory.c        | 65 +++++++++++++++++++--------
- mm/migrate_device.c     | 99 +++++++++++++++++++++++++++++++++--------
+ include/linux/huge_mm.h |   2 +
+ mm/huge_memory.c        |  64 +++++++++++++++++--------
+ mm/migrate_device.c     | 100 ++++++++++++++++++++++++++++++++--------
  3 files changed, 130 insertions(+), 36 deletions(-)
 
 diff --git a/include/linux/huge_mm.h b/include/linux/huge_mm.h
@@ -68,10 +68,10 @@ index 4c0a0087f..a05822a2c 100644
  {
  	return split_huge_page_to_list(page, NULL);
 diff --git a/mm/huge_memory.c b/mm/huge_memory.c
-index 2c3f799f2..7fe43e787 100644
+index 86ed50201..7258419ca 100644
 --- a/mm/huge_memory.c
 +++ b/mm/huge_memory.c
-@@ -2545,7 +2545,7 @@ static void lru_add_page_tail(struct page *head, struct page *tail,
+@@ -2551,7 +2551,7 @@ static void lru_add_page_tail(struct page *head, struct page *tail,
  }
  
  static void __split_huge_page_tail(struct folio *folio, int tail,
@@ -80,7 +80,7 @@ index 2c3f799f2..7fe43e787 100644
  {
  	struct page *head = &folio->page;
  	struct page *page_tail = head + tail;
-@@ -2596,9 +2596,10 @@ static void __split_huge_page_tail(struct folio *folio, int tail,
+@@ -2602,9 +2602,11 @@ static void __split_huge_page_tail(struct folio *folio, int tail,
  
  	/*
  	 * page->private should not be set in tail pages. Fix up and warn once
@@ -89,11 +89,22 @@ index 2c3f799f2..7fe43e787 100644
 +	 * zone_device_data (which aliases ->private), so skip when unmapped.
  	 */
 -	if (unlikely(page_tail->private)) {
-+	if (!unmapped && unlikely(page_tail->private)) {
++	if (!unmapped && !folio_is_device_private(folio) &&
++	    unlikely(page_tail->private)) {
  		VM_WARN_ON_ONCE_PAGE(true, page_tail);
  		page_tail->private = 0;
  	}
-@@ -2632,15 +2633,16 @@ static void __split_huge_page_tail(struct folio *folio, int tail,
+@@ -2622,6 +2624,9 @@ static void __split_huge_page_tail(struct folio *folio, int tail,
+ 	 */
+ 	clear_compound_head(page_tail);
+ 
++	/* Notify device driver before unfreezing so pgmap/zdd are valid. */
++	zone_device_private_split_cb(folio, new_folio);
++
+ 	/* Finally unfreeze refcount. Additional reference from page cache. */
+ 	page_ref_unfreeze(page_tail, 1 + (!PageAnon(head) ||
+ 					  PageSwapCache(head)));
+@@ -2638,15 +2643,16 @@ static void __split_huge_page_tail(struct folio *folio, int tail,
  	 * pages to show after the currently processed elements - e.g.
  	 * migrate_pages
  	 */
@@ -113,7 +124,7 @@ index 2c3f799f2..7fe43e787 100644
  	struct address_space *swap_cache = NULL;
  	unsigned long offset = 0;
  	unsigned int nr = thp_nr_pages(head);
-@@ -2656,12 +2658,18 @@ static void __split_huge_page(struct page *page, struct list_head *list,
+@@ -2662,12 +2668,15 @@ static void __split_huge_page(struct page *page, struct list_head *list,
  	}
  
  	/* lock lru list/PageCompound, ref frozen by page_ref_freeze */
@@ -126,38 +137,33 @@ index 2c3f799f2..7fe43e787 100644
  	for (i = nr - 1; i >= 1; i--) {
 -		__split_huge_page_tail(folio, i, lruvec, list);
 +		__split_huge_page_tail(folio, i, lruvec, list, unmapped);
-+		if (unmapped) {
-+			/* notify the device driver of each new sub-folio */
-+			zone_device_private_split_cb(folio, page_folio(head + i));
++		if (unmapped)
 +			continue;
-+		}
  		/* Some pages can be beyond EOF: drop them from page cache */
  		if (head[i].index >= end) {
  			struct folio *tail = page_folio(head + i);
-@@ -2683,7 +2691,8 @@ static void __split_huge_page(struct page *page, struct list_head *list,
+@@ -2689,7 +2698,9 @@ static void __split_huge_page(struct page *page, struct list_head *list,
  	}
  
  	ClearPageCompound(head);
 -	unlock_page_lruvec(lruvec);
++	zone_device_private_split_cb(folio, NULL);
 +	if (!unmapped)
 +		unlock_page_lruvec(lruvec);
  	/* Caller disabled irqs, so they are still disabled here */
  
  	split_page_owner(head, nr);
-@@ -2704,6 +2713,12 @@ static void __split_huge_page(struct page *page, struct list_head *list,
+@@ -2710,6 +2721,9 @@ static void __split_huge_page(struct page *page, struct list_head *list,
  	}
  	local_irq_enable();
  
-+	if (unmapped) {
-+		/* finalise the split for the device driver and stop here */
-+		zone_device_private_split_cb(folio, NULL);
++	if (unmapped)
 +		return;
-+	}
 +
  	if (nr_dropped)
  		shmem_uncharge(head->mapping->host, nr_dropped);
  	remap_page(folio, nr);
-@@ -2763,7 +2778,8 @@ bool can_split_folio(struct folio *folio, int *pextra_pins)
+@@ -2769,7 +2783,8 @@ bool can_split_folio(struct folio *folio, int *pextra_pins)
   * Returns -EBUSY if the page is pinned or if anon_vma disappeared from under
   * us.
   */
@@ -167,7 +173,7 @@ index 2c3f799f2..7fe43e787 100644
  {
  	struct folio *folio = page_folio(page);
  	struct deferred_split *ds_queue = get_deferred_split_queue(folio);
-@@ -2777,6 +2793,10 @@ int split_huge_page_to_list(struct page *page, struct list_head *list)
+@@ -2783,6 +2798,10 @@ int split_huge_page_to_list(struct page *page, struct list_head *list)
  	VM_BUG_ON_FOLIO(!folio_test_locked(folio), folio);
  	VM_BUG_ON_FOLIO(!folio_test_large(folio), folio);
  
@@ -178,7 +184,7 @@ index 2c3f799f2..7fe43e787 100644
  	is_hzp = is_huge_zero_page(&folio->page);
  	if (is_hzp) {
  		pr_warn_ratelimited("Called split_huge_page for huge zero page\n");
-@@ -2795,14 +2815,16 @@ int split_huge_page_to_list(struct page *page, struct list_head *list)
+@@ -2801,14 +2820,16 @@ int split_huge_page_to_list(struct page *page, struct list_head *list)
  		 * is taken to serialise against parallel split or collapse
  		 * operations.
  		 */
@@ -200,7 +206,7 @@ index 2c3f799f2..7fe43e787 100644
  	} else {
  		gfp_t gfp;
  
-@@ -2852,7 +2874,8 @@ int split_huge_page_to_list(struct page *page, struct list_head *list)
+@@ -2858,7 +2879,8 @@ int split_huge_page_to_list(struct page *page, struct list_head *list)
  		goto out_unlock;
  	}
  
@@ -210,7 +216,7 @@ index 2c3f799f2..7fe43e787 100644
  
  	/* block interrupt reentry in xa_lock and spinlock */
  	local_irq_disable();
-@@ -2892,7 +2915,7 @@ int split_huge_page_to_list(struct page *page, struct list_head *list)
+@@ -2898,7 +2920,7 @@ int split_huge_page_to_list(struct page *page, struct list_head *list)
  			}
  		}
  
@@ -219,7 +225,7 @@ index 2c3f799f2..7fe43e787 100644
  		ret = 0;
  	} else {
  		spin_unlock(&ds_queue->split_queue_lock);
-@@ -2900,7 +2923,8 @@ int split_huge_page_to_list(struct page *page, struct list_head *list)
+@@ -2906,7 +2928,8 @@ fail:
  		if (mapping)
  			xas_unlock(&xas);
  		local_irq_enable();
@@ -229,7 +235,7 @@ index 2c3f799f2..7fe43e787 100644
  		ret = -EAGAIN;
  	}
  
-@@ -2917,6 +2941,11 @@ int split_huge_page_to_list(struct page *page, struct list_head *list)
+@@ -2923,6 +2946,11 @@ out:
  	return ret;
  }
  
@@ -242,11 +248,11 @@ index 2c3f799f2..7fe43e787 100644
   * __folio_unqueue_deferred_split() is not to be called directly:
   * the folio_unqueue_deferred_split() inline wrapper in mm/internal.h
 diff --git a/mm/migrate_device.c b/mm/migrate_device.c
-index 95e2382e7..5247ccd37 100644
+index 99d5e3ec7..dbb1cd8cc 100644
 --- a/mm/migrate_device.c
 +++ b/mm/migrate_device.c
-@@ -308,6 +308,25 @@ static int migrate_vma_collect_pmd(pmd_t *pmdp,
- 			    page->pgmap->owner != migrate->pgmap_owner)
+@@ -322,6 +322,25 @@ again:
+ 			    page_pgmap(page)->owner != migrate->pgmap_owner)
  				goto next;
  
 +			folio = page_folio(page);
@@ -271,7 +277,7 @@ index 95e2382e7..5247ccd37 100644
  			mpfn = migrate_pfn(page_to_pfn(page)) |
  					MIGRATE_PFN_MIGRATE;
  			if (is_writable_device_private_entry(entry))
-@@ -873,6 +892,29 @@ static int migrate_vma_insert_huge_pmd_page(struct migrate_vma *migrate,
+@@ -887,6 +906,29 @@ abort:
  		src[i] &= ~MIGRATE_PFN_MIGRATE;
  	return 0;
  }
@@ -286,7 +292,7 @@ index 95e2382e7..5247ccd37 100644
 +	int ret = 0;
 +
 +	folio_get(folio);
-+	split_huge_pmd_address(migrate->vma, addr, true, NULL);
++	split_huge_pmd_address(migrate->vma, addr, true, folio);
 +	ret = __split_huge_page_to_list_to_order(folio_page(folio, 0), NULL,
 +							0, true);
 +	if (ret)
@@ -301,7 +307,7 @@ index 95e2382e7..5247ccd37 100644
  #else /* !CONFIG_ARCH_ENABLE_THP_MIGRATION */
  static int migrate_vma_insert_huge_pmd_page(struct migrate_vma *migrate,
  					 unsigned long addr,
-@@ -882,6 +924,13 @@ static int migrate_vma_insert_huge_pmd_page(struct migrate_vma *migrate,
+@@ -896,6 +938,13 @@ static int migrate_vma_insert_huge_pmd_page(struct migrate_vma *migrate,
  {
  	return 0;
  }
@@ -315,7 +321,7 @@ index 95e2382e7..5247ccd37 100644
  #endif
  
  static unsigned long migrate_vma_nr_pages(unsigned long *src)
-@@ -1045,13 +1094,15 @@ static void __migrate_device_pages(unsigned long *src_pfns,
+@@ -1059,13 +1108,15 @@ static void __migrate_device_pages(unsigned long *src_pfns,
  				struct migrate_vma *migrate)
  {
  	struct mmu_notifier_range range;
@@ -332,7 +338,7 @@ index 95e2382e7..5247ccd37 100644
  		int r;
  		unsigned long nr = 1;
  
-@@ -1087,16 +1138,21 @@ static void __migrate_device_pages(unsigned long *src_pfns,
+@@ -1101,16 +1152,21 @@ static void __migrate_device_pages(unsigned long *src_pfns,
  				(!(dst_pfns[i] & MIGRATE_PFN_COMPOUND))) {
  				nr = migrate_vma_nr_pages(&src_pfns[i]);
  				src_pfns[i] &= ~MIGRATE_PFN_COMPOUND;
@@ -358,7 +364,7 @@ index 95e2382e7..5247ccd37 100644
  
  		/*
  		 * If THP migration is enabled, check if both src and dst
-@@ -1112,7 +1168,13 @@ static void __migrate_device_pages(unsigned long *src_pfns,
+@@ -1126,7 +1182,13 @@ static void __migrate_device_pages(unsigned long *src_pfns,
  							 MIGRATE_PFN_COMPOUND);
  					goto next;
  				}
@@ -373,7 +379,7 @@ index 95e2382e7..5247ccd37 100644
  			} else if ((src_pfns[i] & MIGRATE_PFN_MIGRATE) &&
  				(dst_pfns[i] & MIGRATE_PFN_COMPOUND) &&
  				!(src_pfns[i] & MIGRATE_PFN_COMPOUND)) {
-@@ -1123,10 +1185,6 @@ static void __migrate_device_pages(unsigned long *src_pfns,
+@@ -1137,10 +1199,6 @@ static void __migrate_device_pages(unsigned long *src_pfns,
  		if (is_device_private_page(newpage) ||
  		    is_device_coherent_page(newpage)) {
  			if (mapping) {
@@ -384,7 +390,7 @@ index 95e2382e7..5247ccd37 100644
  				/*
  				 * For now only support anonymous memory migrating to
  				 * device private or coherent memory.
-@@ -1147,15 +1205,20 @@ static void __migrate_device_pages(unsigned long *src_pfns,
+@@ -1161,15 +1219,21 @@ static void __migrate_device_pages(unsigned long *src_pfns,
  			goto next;
  		}
  
@@ -395,7 +401,8 @@ index 95e2382e7..5247ccd37 100644
 +			struct page *spage = migrate_pfn_to_page(src_pfns[i+j]);
 +			struct page *dpage = migrate_pfn_to_page(dst_pfns[i+j]);
 +
-+			if (migrate && migrate->fault_page == spage)
++			if (migrate && migrate->fault_page &&
++			    page_folio(migrate->fault_page) == page_folio(spage))
 +				r = migrate_folio_extra(mapping, page_folio(dpage),
 +						page_folio(spage),
  						MIGRATE_SYNC_NO_COPY, 1);

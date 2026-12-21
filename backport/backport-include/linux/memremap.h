@@ -58,12 +58,18 @@ static inline void backport_zone_device_folio_init(struct folio *folio,
 	struct page *page = &folio->page;
 	unsigned long i;
 
+#ifndef BPM_FOLIO_PGMAP_NOT_PRESENT
+	folio->pgmap = pgmap;
+#endif
+
 	for (i = 0; i < (1UL << order); i++, page++) {
 		/* Clear possible order (as old page[1]), PG_head and PG_locked */
 		page->flags &= ~0xffUL;
 		page->mapping = NULL;
 		/* Also clears a stale compound_head */
+#ifdef BPM_FOLIO_PGMAP_NOT_PRESENT
 		page->pgmap = pgmap;
+#endif
 		page->share = 0;
 		VM_WARN_ON_ONCE_PAGE(page_ref_count(page), page);
 	}

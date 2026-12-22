@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Date: Tue, 22 Dec 2026 10:33:07 +0530
+Subject: [PATCH] drm/xe/svm: Use drm_dbg for get_pages retry exhaustion
+
+With bounded get_pages retries, non-atomic and prefetch faults can now
+reach the retry-exhaustion path. Logging there with xe_log_err() lets
+user-triggerable permanent failures (e.g. truncated memfd) flood dmesg
+and emit CPER records. Use drm_dbg() and leave severity policy to
+xe_pagefault_queue_work().
+
+Cc: Matthew Brost <matthew.brost@intel.com>
+Reviewed-by: Matthew Brost <matthew.brost@intel.com>
+Fixes: 36ba01e43061 ("drm/xe/svm: Report terminal page-fault failures using SIGID")
+Link: https://patch.msgid.link/20261222050306.1674758-3-himal.prasad.ghimiray@intel.com
+Signed-off-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+(cherry-picked from commit 40f9a87b54a7b3809565d74bbe5667d88fa9f9f9 linux-next)
+Signed-off-by: Pravalika Gurram <pravalika.gurram@intel.com>
+---
+ drivers/gpu/drm/xe/xe_svm.c | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_svm.c b/drivers/gpu/drm/xe/xe_svm.c
+index 0a2e2f847f16..e7ba7b4fc9bc 100644
+--- a/drivers/gpu/drm/xe/xe_svm.c
++++ b/drivers/gpu/drm/xe/xe_svm.c
+@@ -1394,9 +1394,9 @@ static int __xe_svm_handle_pagefault(struct xe_vm *vm, struct xe_vma *vma,
+ 			range_debug(range, "PAGE FAULT - RETRY PAGES");
+ 			goto retry;
+ 		} else {
+-			drm_err(&vm->xe->drm,
+-				"Get pages failed, retry count exceeded, asid=%u, gpusvm=%p, errno=%pe\n",
+-				vm->usm.asid, &vm->svm.gpusvm, ERR_PTR(err));
++			drm_dbg(&vm->xe->drm,
++				"Get pages failed, retry count exceeded, asid=%u, gpusvm=%p, errno=%pe\n",
++				vm->usm.asid, &vm->svm.gpusvm, ERR_PTR(err));
+ 		}
+ 	}
+ 	if (err) {
+-- 
+2.43.0
+

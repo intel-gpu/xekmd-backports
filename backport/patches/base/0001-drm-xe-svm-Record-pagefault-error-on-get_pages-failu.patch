@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Date: Tue, 22 Dec 2026 10:33:08 +0530
+Subject: [PATCH] drm/xe/svm: Record pagefault error on get_pages failure
+
+get_pages failures in the SVM fault handler only report the generic
+SVM_SERVICE_FAILED. Add XE_PAGEFAULT_ERROR_SVM_GET_PAGES for early,
+non-retryable failures and XE_PAGEFAULT_ERROR_SVM_GET_PAGES_RETRY_EXHAUSTED
+for failures after exhausting retries, so the failure point is
+identifiable in the fault print.
+
+v2:
+- Split into early error and retry exhaustion codes (Matt)
+
+Suggested-by: Matthew Brost <matthew.brost@intel.com>
+Reviewed-by: Matthew Brost <matthew.brost@intel.com>
+Link: https://patch.msgid.link/20261222050306.1674758-4-himal.prasad.ghimiray@intel.com
+Signed-off-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+(cherry-picked from commit aaf123ecbdd752673255de5d27bb3631b639dd4a linux-next)
+Signed-off-by: Pravalika Gurram <pravalika.gurram@intel.com>
+---
+ drivers/gpu/drm/xe/xe_pagefault.c       |  4 ++++
+ drivers/gpu/drm/xe/xe_pagefault_types.h | 10 ++++++++++
+ drivers/gpu/drm/xe/xe_svm.c             |  4 ++++
+ 3 files changed, 18 insertions(+)
+
+diff --git a/drivers/gpu/drm/xe/xe_pagefault.c b/drivers/gpu/drm/xe/xe_pagefault.c
+index fdc20ddfac27..162903db99cd 100644
+--- a/drivers/gpu/drm/xe/xe_pagefault.c
++++ b/drivers/gpu/drm/xe/xe_pagefault.c
+@@ -616,6 +616,10 @@ static const char *xe_pagefault_error_to_str(enum xe_pagefault_error error)
+ 		return "SVM_GARBAGE_COLLECTOR";
+ 	case XE_PAGEFAULT_ERROR_SVM_RANGE_NOT_FOUND:
+ 		return "SVM_RANGE_NOT_FOUND";
++	case XE_PAGEFAULT_ERROR_SVM_GET_PAGES:
++		return "SVM_GET_PAGES";
++	case XE_PAGEFAULT_ERROR_SVM_GET_PAGES_RETRY_EXHAUSTED:
++		return "SVM_GET_PAGES_RETRY_EXHAUSTED";
+ 	case XE_PAGEFAULT_ERROR_SVM_REBIND:
+ 		return "SVM_REBIND";
+ 	case XE_PAGEFAULT_ERROR_SVM_NEEDS_VRAM_CHECK:
+diff --git a/drivers/gpu/drm/xe/xe_pagefault_types.h b/drivers/gpu/drm/xe/xe_pagefault_types.h
+index 56defc05922e..cebc9d8f6c13 100644
+--- a/drivers/gpu/drm/xe/xe_pagefault_types.h
++++ b/drivers/gpu/drm/xe/xe_pagefault_types.h
+@@ -94,6 +94,16 @@ enum xe_pagefault_error {
+ 	 * an SVM range covering the faulted address
+ 	 */
+ 	XE_PAGEFAULT_ERROR_SVM_RANGE_NOT_FOUND,
++	/**
++	 * @XE_PAGEFAULT_ERROR_SVM_GET_PAGES: Failed to collect pages for an
++	 * SVM range with a non-retryable error
++	 */
++	XE_PAGEFAULT_ERROR_SVM_GET_PAGES,
++	/**
++	 * @XE_PAGEFAULT_ERROR_SVM_GET_PAGES_RETRY_EXHAUSTED: Failed to collect
++	 * pages for an SVM range after exhausting retries
++	 */
++	XE_PAGEFAULT_ERROR_SVM_GET_PAGES_RETRY_EXHAUSTED,
+ 	/** @XE_PAGEFAULT_ERROR_SVM_REBIND: Failed to rebind an SVM range into page tables */
+ 	XE_PAGEFAULT_ERROR_SVM_REBIND,
+ 	/**
+diff --git a/drivers/gpu/drm/xe/xe_svm.c b/drivers/gpu/drm/xe/xe_svm.c
+index e7ba7b4fc9bc..2566a973610e 100644
+--- a/drivers/gpu/drm/xe/xe_svm.c
++++ b/drivers/gpu/drm/xe/xe_svm.c
+@@ -1397,7 +1397,11 @@ static int __xe_svm_handle_pagefault(struct xe_vm *vm, struct xe_vma *vma,
+ 			drm_dbg(&vm->xe->drm,
+ 				"Get pages failed, retry count exceeded, asid=%u, gpusvm=%p, errno=%pe\n",
+ 				vm->usm.asid, &vm->svm.gpusvm, ERR_PTR(err));
++			xe_pagefault_set_error(pf,
++					       XE_PAGEFAULT_ERROR_SVM_GET_PAGES_RETRY_EXHAUSTED);
+ 		}
++	} else if (err) {
++		xe_pagefault_set_error(pf, XE_PAGEFAULT_ERROR_SVM_GET_PAGES);
+ 	}
+ 	if (err) {
+ 		range_debug(range, "PAGE FAULT - FAIL PAGE COLLECT");
+-- 
+2.43.0
+

@@ -196,6 +196,7 @@ AC_DEFUN([AC_XE_CONFIG], [
 	AC_ZSTD_GET_PARAMS_NOT_PRESENT
 	AC_PLATFORM_DEVICE_INFO_SWNODE_NOT_PRESENT
 	AC_DMA_FENCE_NAME_HELPERS_NOT_PRESENT
+	AC_FOLIO_PGMAP_NOT_PRESENT
 
 dnl # SVM-related probes
 	AC_SHRINKER_ALLOC_NOT_PRESENT
@@ -247,6 +248,8 @@ dnl # Macros to check for header availability
 	AC_KERNEL_CHECK_HEADERS([linux/unaligned.h])
 	dnl # v5.19-6a99099fe1d6 drm/display: Move HDCP helpers into display-helper module
 	AC_KERNEL_CHECK_HEADERS([drm/display/drm_hdcp.h])
+	dnl # v5.18-64a8f92fd783 dma-buf: add dma_fence_unwrap v2
+	AC_KERNEL_CHECK_HEADERS([linux/dma-fence-unwrap.h])
 
 	AC_DRM_DRIVER_GEM_GPUVA_PRESENT
 	AC_LINEAR_PAGE_DELTA_NOT_PRESENT

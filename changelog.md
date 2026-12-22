@@ -40,6 +40,61 @@ This format provides direct traceability to the Xe KMD Backport and OOT-backport
 
 | Release version | Source | SHA | Commit header |
 |---|---|---|---|
+| `xebr_v7.3.37_261118.23` | | | |
+| | oot-backport/main | [`c632875eb`](<https://github.com/intel-gpu/xekmd-backports/commit/c632875eb80c12268ed924e12ab33dcf80b765f7>) | backport-include/linux: Fix expression arguments in overflows_type api |
+| | oot-backport/main | [`e98f8571f`](<https://github.com/intel-gpu/xekmd-backports/commit/e98f8571fcf581042030a5badfaf45598785c9c0>) | backport-include/linux: Backport dma-fence-unwrap headers compatibility for older kernels |
+| | oot-backport/main | [`0706170ef`](<https://github.com/intel-gpu/xekmd-backports/commit/0706170eff3c92856d0c6075de98a4eb405772be>) | Resolve the merge conflicts to generate oot-backport tree |
+| | oot-backport/main | [`3e7b3d5ed`](<https://github.com/intel-gpu/xekmd-backports/commit/3e7b3d5ed4c16320c7a4513400527b1a6612a201>) | memremap.h: Fix pgmap access for custom RHEL 10.2 kernels |
+| | kernel-backport/main | [`74fce18d3`](<https://github.com/intel-gpu/xekmd-backports/commit/74fce18d3ba93e85bb12a0e367e41c61da432f36>) | &#91;TEMP&#93; drm/xe/migrate: Only walk prepared PT ops when updating page tables |
+| | linux-next | [`8ec0a4d41`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=8ec0a4d415ef6e1ec44edd2e3386f028e8182f7e>) | drm/xe/guc_pc: Clamp the minimum frequency to RP0 |
+| | linux-next | [`80360342a`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=80360342a976660aa8660e8350edc1309f5a12a3>) | drm/xe/guc_pc: Make pc_get_max_freq return u32 |
+| | linux-next | [`e4f254e1d`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=e4f254e1dd3b15b85a5c1f7305e3c9c333f027de>) | drm/xe/guc_pc: Refactor pc_adjust_freq_bounds |
+| | ML v2 | [Patchwork](<https://patchwork.freedesktop.org/series/179173/#rev2>) | &#91;TEMP&#93; drm/xe: Don't error on failed media defeature |
+| | ML v1 | [Patchwork](<https://patchwork.freedesktop.org/series/179173/#rev1>) | &#91;TEMP&#93; drm/xe: Fall back to CPU copies when the tile cannot blit |
+| | ML v1 | [Patchwork](<https://patchwork.freedesktop.org/series/179173/#rev1>) | &#91;TEMP&#93; drm/xe: Run page table updates on the media GT when there is no primary |
+| | ML v4 | [Patchwork](<https://patchwork.freedesktop.org/series/175996/#rev4>) | &#91;TEMP&#93; drm/xe: Synchronously wait for queue kill on FD close |
+| | linux-next | [`c049329c3`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=c049329c353ca678c71db1408855cc0ec4f1418d>) | drm/xe/ras: Downgrade repeated page removal message to debug |
+| | linux-next | [`7f95ee347`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=7f95ee3475af00d483be128a238e737e251dc446>) | drm/xe/ras: Skip reports for repeated DB-ECC errors |
+| | linux-next | [`3b4cc31db`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=3b4cc31db44076f065c3bd613f338c2de7d5bbc5>) | drm/xe/vsec: Support late bind fw information |
+| | linux-next | [`344b7ec70`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=344b7ec704ee070e78a20107393d13869510964e>) | drm/xe/vsec: Update VSEC probe order |
+| | xe-next | [`9eb10083b`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/9eb10083b18e409a887ce614e6fd1d2dbc382fce>) | drm/xe: Bump the LRU on a successful page fault |
+| | xe-next | [`cdf839f7c`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/cdf839f7c5fc3c6279f17673d1d3a9101babeda8>) | drm/xe: Delay preempt fence retries during VF migration recovery |
+| | xe-next | [`ef5c65f50`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/ef5c65f507d248dd39e147a35844dcac9e94f0ac>) | drm/xe: Drop RCU list handling for VRAM bad-page tracking, use mgr-&gt;lock |
+| | xe-next | [`ea5b438ef`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/ea5b438eff857e92cb0eace759f969cb7a436326>) | drm/xe: Keep VRAM fault injection within the usable range |
+| | xe-next | [`5da52b083`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/5da52b08381a35c03ad443265dcec091ab26eeb7>) | drm/xe: Re-validate external pin under resv lock before VRAM purge |
+| | xe-next | [`ce5a25e4e`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/ce5a25e4e36ecb488ff95b5d8d9514050484c48e>) | drm/xe: Register display as the last step of probe |
+| | xe-next | [`4ced6ab36`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/4ced6ab3651fa603284dbd9df52ce06e8a708628>) | drm/xe: Reject binding a VM-private BO into another VM |
+| | xe-next | [`6bb1ece53`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/6bb1ece53033f46dcdc83c83e1bd405b3572168f>) | drm/xe: Unplug the drm device on probe failure |
+| | xe-next | [`3b8860fe2`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/3b8860fe2581a8db796150728687ba1c6b78ddab>) | drm/xe: Unwrap sync fences before adding them as job dependencies |
+| | xe-next | [`5ae3055dd`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/5ae3055dd2ded370e51d3bfb46280e86c4ceca79>) | drm/xe/configfs: Copy wa_bb out under the configfs lock |
+| | xe-next | [`999f1beb6`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/999f1beb660d95b51da14717afe83ec3464438ac>) | drm/xe/configfs: Fix out-of-bounds read in parse_wa_bb_lines() |
+| | xe-next | [`171f5f509`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/171f5f509c391e027bd64609e242a835b2badbab>) | drm/xe/debugfs: Only show the BMG G7 residency where the PMT telemetry has it |
+| | xe-next | [`9b15a94a0`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/9b15a94a0d4478c2153a2c3b9fecfcbefd825d5c>) | drm/xe/guc: Don't send the multi-queue disable KLV to the media GT |
+| | xe-next | [`61c712f17`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/61c712f17b0870dc0b77068f6137136c5e3c8559>) | drm/xe/guc: Fix chunk boundary overrun in crash dump check |
+| | xe-next | [`484e9abf6`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/484e9abf6add74fcf8612cddc91862e18189ecdb>) | drm/xe/guc: Reduce GuC log snapshot chunk size to 16 KiB |
+| | xe-next | [`aa3a67aa9`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/aa3a67aa98495200ef8ad5e765907954c7673f77>) | drm/xe/guc: Reject a duplicate deregister-done G2H |
+| | xe-next | [`f0af5fd52`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/f0af5fd5278651128a6e64b810b9b0ccabddebab>) | drm/xe/guc: Restore TDR timeout when resubmitting jobs after GT reset |
+| | xe-next | [`264ec299c`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/264ec299c7001ec40f589d1f71cd5542a04cf65a>) | drm/xe/guc: Sanity check GuC-reported hwconfig table size |
+| | xe-next | [`7f3c8e153`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/7f3c8e153cd98b3e6b025e2e016637bab2d467dd>) | drm/xe/guc: Skip parallel WQ snapshot when LRC is unallocated |
+| | xe-next | [`b6f68cd25`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/b6f68cd253fe7a3d89feb9513bca29b0c019d044>) | drm/xe/guc: Skip unallocated LRCs in exec queue snapshot |
+| | xe-next | [`c17474e39`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/c17474e39028c7fb5cd6b2fb0f0413d07b1bf232>) | drm/xe/guc: Treat CT-disabled TLB invalidation as cancelled |
+| | xe-next | [`10281e97a`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/10281e97a95c8b2a345327e97541c82481686dc4>) | drm/xe/hw_engine_group: Fix resume racing a pending suspend |
+| | xe-next | [`e5bb2f798`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/e5bb2f798c8c2678e29e927548bd9dc3f7c0f7ec>) | drm/xe/hwmon: Do not read the BMG energy where the PMT telemetry has none |
+| | xe-next | [`6bae3d8f5`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/6bae3d8f569445db5e3385b61efa5f9ba9eed3d3>) | drm/xe/hwmon: Unregister hwmon before the device is unplugged |
+| | xe-next | [`72fde60e3`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/72fde60e3ed747d0312bae613d045d8a812dbaa4>) | drm/xe/hwmon: Use overflows_type() for temperature range check |
+| | xe-next | [`54dcaa487`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/54dcaa48768b6e7761692f0fa10284d6b13636d1>) | drm/xe/irq: Always free requested IRQs on uninstall |
+| | xe-next | [`6d5893081`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/6d5893081831c8128a9d8b88d26522c566b94981>) | drm/xe/migrate: avoid interruptible waits once passes are in flight |
+| | xe-next | [`c8a583952`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/c8a583952d699168516cbe4387022facaba345d2>) | drm/xe/migrate: fix pte_update_cmd_size() for non-4K PAGE_SIZE |
+| | xe-next | [`78b791416`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/78b7914165c7a8238864436ba37fc80edde0dc4e>) | drm/xe/migrate: plumb interruptible wait flag to clear and copy |
+| | xe-next | [`416ed3945`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/416ed3945d3fde97f48b009825b2bdc9c3e9a638>) | drm/xe/pf: Restore default PF scheduling on failed VF enable |
+| | xe-next | [`146dec4ce`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/146dec4ce1f0794fefe5ad1d549655745358b515>) | drm/xe/query: Use ordered clock reads for engine cycles cpu_delta |
+| | xe-next | [`3fbc2f277`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/3fbc2f27779507dbb5809851e9efcac3457154a3>) | drm/xe/ras: Drop SIGID logging for sysctrl errors |
+| | xe-next | [`08c605162`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/08c6051626d74c4c9ff233cdf47e7532e9e6bbd9>) | drm/xe/ras: Drop SIGID logging in page offline flow |
+| | xe-next | [`b4f12bf43`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/b4f12bf43927241e8e1fa406e8322c18009f8256>) | drm/xe/sa: allow callers to specify interruptible suballocator waits |
+| | xe-next | [`be73339dd`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/be73339dd9d70623b7dbc9c4e3b966824b771069>) | drm: xe: select configfs |
+| | xe-next | [`ed6b29153`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/ed6b2915345f3de21af5d807112d8c9bd9c70d7f>) | drm/xe/svm: Limit get_pages retries in the SVM page fault handler |
+| | xe-next | [`513fb0890`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/513fb0890d5bd3134d9fff0a58cff518556a91b9>) | drm/xe/sync: Do not WARN when a user fence address is not writable |
+| | xe-next | [`ce99cb112`](<https://gitlab.freedesktop.org/drm/xe/kernel/-/commit/ce99cb112eb6ce9d723a41b6af51c5098f4f399c>) | drm/xe/xe_late_bind_fw: Correct fan count parsing |
 | `xebr_v7.3.34_261118.21` | | | |
 | | linux-next | [`81897e81c`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=81897e81c2de91479ae0df193f63d9cbbaa8e665>) | drm/xe/ras: Improve error log messages |
 | | linux-next | [`451162b9f`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=451162b9f6570d19da1c5944aa0a0e3e8f17773d>) | drm/xe/dma-buf: Validate BOs on export to charge the exporter |

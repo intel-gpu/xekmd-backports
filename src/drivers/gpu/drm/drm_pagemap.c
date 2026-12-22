@@ -1619,7 +1619,7 @@ static void drm_pagemap_folio_split(struct folio *orig_folio, struct folio *new_
 	if (!new_folio)
 		return;
 
-#ifdef BPM_PAGE_PGMAP_NOT_PRESENT
+#ifdef BPM_FOLIO_PGMAP_NOT_PRESENT
 	/*
 	 * struct folio has no pgmap on kernels without page_pgmap();
 	 * use the head page's.

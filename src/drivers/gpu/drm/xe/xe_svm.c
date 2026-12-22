@@ -1404,10 +1404,14 @@ get_pages:
 			range_debug(range, "PAGE FAULT - RETRY PAGES");
 			goto retry;
 		} else {
-			drm_err(&vm->xe->drm,
+			drm_dbg(&vm->xe->drm,
 				"Get pages failed, retry count exceeded, asid=%u, gpusvm=%p, errno=%pe\n",
 				vm->usm.asid, &vm->svm.gpusvm, ERR_PTR(err));
+			xe_pagefault_set_error(pf,
+					       XE_PAGEFAULT_ERROR_SVM_GET_PAGES_RETRY_EXHAUSTED);
 		}
+	} else if (err) {
+		xe_pagefault_set_error(pf, XE_PAGEFAULT_ERROR_SVM_GET_PAGES);
 	}
 	if (err) {
 		range_debug(range, "PAGE FAULT - FAIL PAGE COLLECT");

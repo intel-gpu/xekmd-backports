@@ -413,9 +413,20 @@ static u32 ring_cmd_cctl_val(struct xe_gt *gt, struct xe_hw_engine *hwe)
 	struct xe_device *xe = gt_to_xe(gt);
 	u8 mocs_read_idx = gt->mocs.uc_index;
 
-	if (IS_DGFX(xe) &&
-	    (GRAPHICS_VER(xe) >= 20 || xe->info.platform == XE_PVC))
-		mocs_read_idx = gt->mocs.wb_index;
+	if (IS_DGFX(xe)) {
+		if (GRAPHICS_VER(xe) >= 20 || xe->info.platform == XE_PVC)
+			mocs_read_idx = gt->mocs.wb_index;
+
+		/*
+		 * For CRI copy engines, apply the same MOCS entry, but only on
+		 * the engine instances not reserved for kernel paging, i.e. the
+		 * ones accessible by UMDs.
+		 */
+		if (hwe->class == XE_ENGINE_CLASS_COPY &&
+		    xe->info.platform >= XE_CRESCENTISLAND &&
+		    !xe_gt_is_usm_hwe(gt, hwe))
+			mocs_read_idx = gt->mocs.wb_index;
+	}
 
 	return REG_FIELD_PREP(CMD_CCTL_WRITE_OVERRIDE_MASK, gt->mocs.uc_index) |
 		REG_FIELD_PREP(CMD_CCTL_READ_OVERRIDE_MASK, mocs_read_idx);
@@ -591,7 +602,14 @@ static void hw_engine_init_early(struct xe_gt *gt, struct xe_hw_engine *hwe,
 		/* Record default props */
 		hwe->eclass->defaults = hwe->eclass->sched_props;
 	}
+}
 
+/*
+ * Must run after hw_engine_setup_logical_and_paging_mapping(), as the default
+ * state can depend on the logical instance and the paging engine mask.
+ */
+static void hw_engine_init_sr(struct xe_gt *gt, struct xe_hw_engine *hwe)
+{
 	xe_reg_sr_init(&hwe->reg_sr, hwe->name, gt_to_xe(gt));
 	xe_tuning_process_engine(hwe);
 	xe_wa_process_engine(hwe);
@@ -1032,7 +1050,9 @@ static void check_sw_disable(struct xe_gt *gt)
 
 int xe_hw_engines_init_early(struct xe_gt *gt)
 {
-	int i;
+	struct xe_hw_engine *hwe;
+	enum xe_hw_engine_id id;
+	int err, i;
 
 	read_media_fuses(gt);
 	read_copy_fuses(gt);
@@ -1045,6 +1065,13 @@ int xe_hw_engines_init_early(struct xe_gt *gt)
 
 	for (i = 0; i < ARRAY_SIZE(gt->hw_engines); i++)
 		hw_engine_init_early(gt, &gt->hw_engines[i], i);
+
+	err = hw_engine_setup_logical_and_paging_mapping(gt);
+	if (err)
+		return err;
+
+	for_each_hw_engine(hwe, gt, id)
+		hw_engine_init_sr(gt, hwe);
 
 	return 0;
 }
@@ -1060,10 +1087,6 @@ int xe_hw_engines_init(struct xe_gt *gt)
 		if (err)
 			return err;
 	}
-
-	err = hw_engine_setup_logical_and_paging_mapping(gt);
-	if (err)
-		return err;
 
 	err = xe_hw_engine_setup_groups(gt);
 	if (err)

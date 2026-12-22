@@ -3,16 +3,32 @@
 #define __BACKPORT_LINUX_OVERFLOW_H
 
 #include_next <linux/overflow.h>
+#include <linux/const.h>
 
 /*
  * overflows_type() was added in newer kernels.
- * Fallback: value overflows target type T if truncating cast changes it.
+ * Fallback: check whether the value fits in the type of T.
  */
 #ifndef overflows_type
-#define overflows_type(n, T) ({                                 \
-        typeof(n) __n = (n);                                    \
-        __n != (typeof(n))((T)(__n));                           \
+#define overflows_type_constexpr(n, T) (             \
+        !is_signed_type(typeof(n)) ?                           \
+                (n) > type_max(typeof(T)) :                    \
+        !is_signed_type(typeof(T)) ?                           \
+                (n) < 0 || (n) > type_max(typeof(T)) :         \
+        (n) < type_min(typeof(T)) || (n) > type_max(typeof(T)))
+
+#define check_add_overflow(a, b, d)	\
+	__must_check_overflow(__builtin_add_overflow(a, b, d))
+
+#define __overflows_type(x, T)		({	\
+	typeof(T) v = 0;			\
+	check_add_overflow((x), v, &v);		\
 })
+
+#define overflows_type(n, T)                                   \
+        __builtin_choose_expr(__is_constexpr(n),                \
+                overflows_type_constexpr(n, T),      \
+                __overflows_type(n, T))
 #endif
 
 /*

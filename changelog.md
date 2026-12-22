@@ -40,6 +40,13 @@ This format provides direct traceability to the Xe KMD Backport and OOT-backport
 
 | Release version | Source | SHA | Commit header |
 |---|---|---|---|
+| `xebr_v7.3.38_261118.23` | | | |
+| | ML v1 | [Patchwork](<https://patchwork.freedesktop.org/patch/783311/?series=182407&rev=1>) | &#91;TEMP&#93; drm/xe/engine: Use WB MOCS-index on reads for UMD-accessible COPY engines |
+| | linux-next | [`d9b01b2d8`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=d9b01b2d88eb92dc79acc3777189f8f7d0508bac>) | drm/xe/cri: Add new PCI ID |
+| | linux-next | [`78b2ef7a0`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=78b2ef7a0c022739e27d154737b1f313f77b0532>) | drm/xe/cri: Add new PCI IDs |
+| | linux-next | [`c4ba012b8`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=c4ba012b85aa4ac5f64ab8b0fd0dc87935e7f3c7>) | drm/xe/xe3p_hpm: Add Wa_16032579288 |
+| | linux-next | [`aaf123ecb`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=aaf123ecbdd752673255de5d27bb3631b639dd4a>) | drm/xe/svm: Record pagefault error on get_pages failure |
+| | linux-next | [`40f9a87b5`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=40f9a87b54a7b3809565d74bbe5667d88fa9f9f9>) | drm/xe/svm: Use drm_dbg for get_pages retry exhaustion |
 | `xebr_v7.3.37_261118.23` | | | |
 | | oot-backport/main | [`c632875eb`](<https://github.com/intel-gpu/xekmd-backports/commit/c632875eb80c12268ed924e12ab33dcf80b765f7>) | backport-include/linux: Fix expression arguments in overflows_type api |
 | | oot-backport/main | [`e98f8571f`](<https://github.com/intel-gpu/xekmd-backports/commit/e98f8571fcf581042030a5badfaf45598785c9c0>) | backport-include/linux: Backport dma-fence-unwrap headers compatibility for older kernels |

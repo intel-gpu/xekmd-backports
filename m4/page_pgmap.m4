@@ -17,3 +17,23 @@ AC_DEFUN([AC_PAGE_PGMAP_NOT_PRESENT], [
 		])
 	])
 ])
+
+dnl #
+dnl # v6.15-82ba975e4c43
+dnl # mm: allow compound zone device pages
+dnl #
+AC_DEFUN([AC_FOLIO_PGMAP_NOT_PRESENT], [
+	AC_KERNEL_DO_BACKGROUND([
+		AC_KERNEL_TRY_COMPILE([
+			#include <linux/mm.h>
+			#include <linux/memremap.h>
+		],[
+			struct folio *folio = NULL;
+			folio->pgmap = NULL;
+		],[
+		],[
+			AC_DEFINE(BPM_FOLIO_PGMAP_NOT_PRESENT, 1,
+				[struct folio has no direct pgmap member])
+		])
+	])
+])

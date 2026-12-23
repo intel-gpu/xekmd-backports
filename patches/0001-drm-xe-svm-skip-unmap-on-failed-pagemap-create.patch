@@ -1,0 +1,73 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Varun Gupta <varun.gupta@intel.com>
+Date: Mon, 14 Dec 2026 19:47:07 +0530
+Subject: [PATCH] drm/xe/svm: Skip unmap in xe_pagemap_destroy_work() when
+ pagemap creation failed
+
+When xe_pagemap_create() fails before devm_memremap_pages() completes,
+its error paths already release the owner and memory region before
+drm_pagemap_put() queues xe_pagemap_destroy_work(). Unconditionally
+unmapping and releasing them again in the destroy worker triggers
+devres/resource warnings and a LIST_POISON2 GPF in
+drm_pagemap_release_owner().
+
+Gate the unmap and resource/owner releases on xpagemap->hpa_base being
+set, and make drm_pagemap_release_owner() idempotent by checking and
+clearing peer->list.
+
+Signed-off-by: Varun Gupta <varun.gupta@intel.com>
+---
+ drivers/gpu/drm/drm_pagemap_util.c |  9 ++++++---
+ drivers/gpu/drm/xe/xe_svm.c        | 16 +++++++++-------
+ 2 files changed, 15 insertions(+), 10 deletions(-)
+
+diff --git a/drivers/gpu/drm/drm_pagemap_util.c b/drivers/gpu/drm/drm_pagemap_util.c
+index 43ccf6e07..e1349aa6c 100644
+--- a/drivers/gpu/drm/drm_pagemap_util.c
++++ b/drivers/gpu/drm/drm_pagemap_util.c
+@@ -534,9 +534,12 @@ void drm_pagemap_release_owner(struct drm_pagemap_peer *peer)
+ 		return;
+ 
+ 	mutex_lock(&owner_list->lock);
+-	list_del(&peer->link);
+-	kref_put(&peer->owner->kref, drm_pagemap_owner_release);
+-	peer->owner = NULL;
++	if (peer->list) {
++		list_del(&peer->link);
++		kref_put(&peer->owner->kref, drm_pagemap_owner_release);
++		peer->owner = NULL;
++		peer->list = NULL;
++	}
+ 	mutex_unlock(&owner_list->lock);
+ }
+ EXPORT_SYMBOL(drm_pagemap_release_owner);
+diff --git a/drivers/gpu/drm/xe/xe_svm.c b/drivers/gpu/drm/xe/xe_svm.c
+index 4f5566f55..fb42fbf19 100644
+--- a/drivers/gpu/drm/xe/xe_svm.c
++++ b/drivers/gpu/drm/xe/xe_svm.c
+@@ -1877,14 +1877,16 @@ static void xe_pagemap_destroy_work(struct work_struct *work)
+ 	 * Otherwise the devm_ callbacks have already released, or
+ 	 * will do shortly.
+ 	 */
+-	if (drm_dev_enter(drm, &idx)) {
+-		devm_memunmap_pages(drm->dev, pagemap);
+-		devm_release_mem_region(drm->dev, pagemap->range.start,
+-					pagemap->range.end - pagemap->range.start + 1);
+-		drm_dev_exit(idx);
+-	}
++	if (xpagemap->hpa_base) {
++		if (drm_dev_enter(drm, &idx)) {
++			devm_memunmap_pages(drm->dev, pagemap);
++			devm_release_mem_region(drm->dev, pagemap->range.start,
++						pagemap->range.end - pagemap->range.start + 1);
++			drm_dev_exit(idx);
++		}
+ 
+-	drm_pagemap_release_owner(&xpagemap->peer);
++		drm_pagemap_release_owner(&xpagemap->peer);
++	}
+ 	kfree(xpagemap);
+ }
+ 
+-- 
+2.43.0

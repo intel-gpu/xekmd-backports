@@ -1,0 +1,81 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Varun Gupta <varun.gupta@intel.com>
+Date: Mon, 14 Dec 2026 19:47:07 +0530
+Subject: [PATCH] drm/pagemap: Skip shrinking high-overhead pagemaps on
+ low-memory systems
+
+On memory-constrained SR-IOV VF VMs, evicting an unused drm_pagemap
+under transient memory pressure causes the next SVM VM creation to
+fail devm_memremap_pages() with -ENOMEM and trigger
+a spurious WARN_ON_ONCE() in add_pages().
+
+Add a workaround in drm_pagemap_shrinker_scan() via
+drm_pagemap_skip_shrink() that skips shrinking a single-range pagemap
+whose vmemmap footprint is at least totalram_pages() / 8. Skipped
+entries remain queued on the shrinker list and are still torn down
+cleanly by drm_pagemap_cache_fini() on device removal.
+
+Signed-off-by: Varun Gupta <varun.gupta@intel.com>
+---
+ drivers/gpu/drm/drm_pagemap_util.c | 26 +++++++++++++++++++++++---
+ 1 file changed, 23 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/gpu/drm/drm_pagemap_util.c b/drivers/gpu/drm/drm_pagemap_util.c
+index e1349aa6c..a3c87f711 100644
+--- a/drivers/gpu/drm/drm_pagemap_util.c
++++ b/drivers/gpu/drm/drm_pagemap_util.c
+@@ -3,6 +3,7 @@
+  * Copyright © 2025 Intel Corporation
+  */
+ 
++#include <linux/mm.h>
+ #include <linux/slab.h>
+ 
+ #include <drm/drm_drv.h>
+@@ -366,6 +367,20 @@ drm_pagemap_shrinker_count(struct shrinker *shrink, struct shrink_control *sc)
+ 	return count ? : SHRINK_EMPTY;
+ }
+ 
++static bool drm_pagemap_skip_shrink(const struct drm_pagemap *dpagemap)
++{
++	const struct dev_pagemap *pagemap = dpagemap->pagemap;
++	unsigned long nr_pages, vmemmap_pages;
++
++	if (!pagemap || pagemap->nr_range != 1)
++		return false;
++
++	nr_pages = (pagemap->range.end - pagemap->range.start + 1) >> PAGE_SHIFT;
++	vmemmap_pages = DIV_ROUND_UP(nr_pages, PAGE_SIZE / sizeof(struct page));
++
++	return vmemmap_pages >= totalram_pages() / 8;
++}
++
+ static unsigned long
+ drm_pagemap_shrinker_scan(struct shrinker *shrink, struct shrink_control *sc)
+ {
+@@ -375,15 +390,20 @@ drm_pagemap_shrinker_scan(struct shrinker *shrink, struct shrink_control *sc)
+ #else
+ 	struct drm_pagemap_shrinker *shrinker = shrink->private_data;
+ #endif
+-	struct drm_pagemap *dpagemap;
++	struct drm_pagemap *dpagemap, *iter;
+ 	struct drm_pagemap_cache *cache;
+ 	unsigned long nr_freed = 0;
+ 
+ 	sc->nr_scanned = 0;
+ 	spin_lock(&shrinker->lock);
+ 	do {
+-		dpagemap = list_first_entry_or_null(&shrinker->dpagemaps, typeof(*dpagemap),
+-						    shrink_link);
++		dpagemap = NULL;
++		list_for_each_entry(iter, &shrinker->dpagemaps, shrink_link) {
++			if (!drm_pagemap_skip_shrink(iter)) {
++				dpagemap = iter;
++				break;
++			}
++		}
+ 		if (!dpagemap)
+ 			break;
+ 
+-- 
+2.43.0

@@ -1,8 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Balbir Singh <balbirs@nvidia.com>
 Date: Wed, 1 Oct 2025 16:57:01 +1000
-Subject: mm/memremap: add driver callback support for folio
- splitting
+Subject: mm/memremap: add driver callback support for folio splitting
 
 When a zone device page is split (via huge pmd folio split).  The driver
 callback for folio_split is invoked to let the device driver know that the
@@ -49,7 +48,7 @@ Signed-off-by: Varun Gupta <varun.gupta@intel.com>
  3 files changed, 81 insertions(+)
 
 diff --git a/include/linux/memremap.h b/include/linux/memremap.h
-index 69a72da6b..e3983c00b 100644
+index 33cfcd7e3..3313d1878 100644
 --- a/include/linux/memremap.h
 +++ b/include/linux/memremap.h
 @@ -99,6 +99,13 @@ struct dev_pagemap_ops {
@@ -74,14 +73,14 @@ index 69a72da6b..e3983c00b 100644
 +						struct folio *new_folio)
 +{
 +	if (folio_is_device_private(original_folio)) {
-+		if (!original_folio->page.pgmap->ops->folio_split) {
++		if (!original_folio->pgmap->ops->folio_split) {
 +			if (new_folio) {
-+				new_folio->page.pgmap = original_folio->page.pgmap;
++				new_folio->pgmap = original_folio->pgmap;
 +				new_folio->page.mapping =
 +					original_folio->page.mapping;
 +			}
 +		} else {
-+			original_folio->page.pgmap->ops->folio_split(original_folio,
++			original_folio->pgmap->ops->folio_split(original_folio,
 +								 new_folio);
 +		}
 +	}
@@ -131,10 +130,10 @@ index dd763d3da..0751956e0 100644
  
  /*
 diff --git a/lib/test_hmm.c b/lib/test_hmm.c
-index d156fa3d6..8ed9e0cbc 100644
+index f09b63b8c..4a05cdf60 100644
 --- a/lib/test_hmm.c
 +++ b/lib/test_hmm.c
-@@ -1475,9 +1475,44 @@ static vm_fault_t dmirror_devmem_fault(struct vm_fault *vmf)
+@@ -1476,9 +1476,44 @@ static vm_fault_t dmirror_devmem_fault(struct vm_fault *vmf)
  	return 0;
  }
  
@@ -168,7 +167,7 @@ index d156fa3d6..8ed9e0cbc 100644
 +	rpage_tail->mapping = NULL;
 +
 +	folio_page(tail, 0)->mapping = folio_page(head, 0)->mapping;
-+	tail->page.pgmap = head->page.pgmap;
++	tail->pgmap = head->pgmap;
 +	folio_set_count(page_folio(rpage_tail), 1);
 +}
 +

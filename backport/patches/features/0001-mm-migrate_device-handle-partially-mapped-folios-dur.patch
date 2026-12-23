@@ -1,8 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Balbir Singh <balbirs@nvidia.com>
 Date: Wed, 1 Oct 2025 16:56:57 +1000
-Subject: mm/migrate_device: handle partially mapped folios
- during collection
+Subject: mm/migrate_device: handle partially mapped folios during collection
 
 Extend migrate_vma_collect_pmd() to handle partially mapped large folios
 that require splitting before migration can proceed.
@@ -46,7 +45,7 @@ Signed-off-by: Varun Gupta <varun.gupta@intel.com>
  1 file changed, 70 insertions(+), 1 deletion(-)
 
 diff --git a/mm/migrate_device.c b/mm/migrate_device.c
-index a644def79..5c607d32a 100644
+index 1939e8274..10548ca32 100644
 --- a/mm/migrate_device.c
 +++ b/mm/migrate_device.c
 @@ -54,6 +54,55 @@ static int migrate_vma_collect_hole(unsigned long start,
@@ -105,7 +104,7 @@ index a644def79..5c607d32a 100644
  static int migrate_vma_collect_pmd(pmd_t *pmdp,
  				   unsigned long start,
  				   unsigned long end,
-@@ -106,14 +155,16 @@ static int migrate_vma_collect_pmd(pmd_t *pmdp,
+@@ -106,14 +155,16 @@ again:
  		}
  	}
  
@@ -123,9 +122,9 @@ index a644def79..5c607d32a 100644
  		swp_entry_t entry;
  		pte_t pte;
  
-@@ -163,6 +214,24 @@ static int migrate_vma_collect_pmd(pmd_t *pmdp,
+@@ -163,6 +214,24 @@ again:
  			    (!(migrate->flags & MIGRATE_VMA_SELECT_DEVICE_COHERENT) ||
- 			     page->pgmap->owner != migrate->pgmap_owner))
+ 			     page_pgmap(page)->owner != migrate->pgmap_owner))
  				goto next;
 +			folio = page ? page_folio(page) : NULL;
 +			if (folio && folio_test_large(folio)) {

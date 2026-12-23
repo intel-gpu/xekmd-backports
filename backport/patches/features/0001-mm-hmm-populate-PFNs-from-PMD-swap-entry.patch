@@ -43,10 +43,10 @@ Signed-off-by: Varun Gupta <varun.gupta@intel.com>
  1 file changed, 63 insertions(+), 5 deletions(-)
 
 diff --git a/mm/hmm.c b/mm/hmm.c
-index a36e1b404..16fc117f1 100644
+index da6dac201..d8fb412a8 100644
 --- a/mm/hmm.c
 +++ b/mm/hmm.c
-@@ -317,6 +317,66 @@ static int hmm_vma_handle_pte(struct mm_walk *walk, unsigned long addr,
+@@ -317,6 +317,66 @@ fault:
  	return hmm_vma_fault(addr, end, required_fault, walk);
  }
  
@@ -63,7 +63,7 @@ index a36e1b404..16fc117f1 100644
 +	unsigned int required_fault;
 +
 +	if (is_device_private_entry(entry) &&
-+	    pfn_swap_entry_to_page(entry)->pgmap->owner ==
++	    page_pgmap(pfn_swap_entry_to_page(entry))->owner ==
 +	    range->dev_private_owner) {
 +		unsigned long cpu_flags = HMM_PFN_VALID |
 +			hmm_pfn_flags_order(PMD_SHIFT - PAGE_SHIFT);
@@ -113,7 +113,7 @@ index a36e1b404..16fc117f1 100644
  static int hmm_vma_walk_pmd(pmd_t *pmdp,
  			    unsigned long start,
  			    unsigned long end,
-@@ -345,11 +405,9 @@ static int hmm_vma_walk_pmd(pmd_t *pmdp,
+@@ -345,11 +405,9 @@ again:
  		return hmm_pfns_fill(start, end, range, 0);
  	}
  

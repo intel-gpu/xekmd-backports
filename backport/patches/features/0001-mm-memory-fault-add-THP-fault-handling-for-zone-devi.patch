@@ -1,8 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Balbir Singh <balbirs@nvidia.com>
 Date: Wed, 1 Oct 2025 16:56:59 +1000
-Subject: mm/memory/fault: add THP fault handling for zone device
- private pages
+Subject: mm/memory/fault: add THP fault handling for zone device private pages
 
 Implement CPU fault handling for zone device THP entries through
 do_huge_pmd_device_private(), enabling transparent migration of
@@ -73,10 +72,10 @@ index fc789c0ac..4c0a0087f 100644
  {
  	return false;
 diff --git a/mm/huge_memory.c b/mm/huge_memory.c
-index fef74f173..2c3f799f2 100644
+index 8297d558b..86ed50201 100644
 --- a/mm/huge_memory.c
 +++ b/mm/huge_memory.c
-@@ -714,6 +714,44 @@ static vm_fault_t __do_huge_pmd_anonymous_page(struct vm_fault *vmf,
+@@ -714,6 +714,44 @@ release:
  
  }
  
@@ -108,7 +107,7 @@ index fef74f173..2c3f799f2 100644
 +	if (folio_trylock(folio)) {
 +		folio_get(folio);
 +		spin_unlock(ptl);
-+		ret = page->pgmap->ops->migrate_to_ram(vmf);
++		ret = folio->pgmap->ops->migrate_to_ram(vmf);
 +		folio_unlock(folio);
 +		folio_put(folio);
 +	} else {
@@ -122,10 +121,10 @@ index fef74f173..2c3f799f2 100644
   * always: directly stall for all thp allocations
   * defer: wake kswapd and fail if not immediately available
 diff --git a/mm/memory.c b/mm/memory.c
-index 795b3b9b4..22c90c140 100644
+index a194f697b..9c309d825 100644
 --- a/mm/memory.c
 +++ b/mm/memory.c
-@@ -5168,8 +5168,9 @@ static vm_fault_t __handle_mm_fault(struct vm_area_struct *vma,
+@@ -5171,8 +5171,9 @@ retry_pud:
  		vmf.orig_pmd = pmdp_get_lockless(vmf.pmd);
  
  		if (unlikely(is_swap_pmd(vmf.orig_pmd))) {

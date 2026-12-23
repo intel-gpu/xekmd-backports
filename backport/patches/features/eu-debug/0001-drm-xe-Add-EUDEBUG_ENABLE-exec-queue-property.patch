@@ -3,73 +3,70 @@ From: Dominik Grzegorzek <dominik.grzegorzek@intel.com>
 Date: Fri, 2 Jun 2023 01:33:14 +0200
 Subject: [PATCH] drm/xe: Add EUDEBUG_ENABLE exec queue property
 
-Introduce exec queue immutable property of eudebug
-with a flags as value to enable eudebug specific feature(s).
-
-For now engine lrc will use this flag to set up runalone
-hw feature. Runalone is used to ensure that only one hw engine
-of group [rcs0, ccs0-3] is active on a tile.
-
-Note: unlike the i915, xe allows user to set runalone
-also on devices with single render/compute engine. It should not
-make much difference, but leave control to the user.
+Introduce an immutable eudebug property for exec_queues,
+using a flags value to enable eudebug-specific features. For now, the
+engine LRC uses this flag to enable the runalone hardware feature.
+Runalone ensures that only one hardware engine in a group
+[rcs0, ccs0-3] is active on a tile.
 
 v2: - check CONFIG_DRM_XE_EUDEBUG and LR mode (Matthew)
     - disable preempt (Dominik)
     - lrc_create remove from engine init
+v3: - remove redundant runalone setup (Sashiko)
+v4: - deny if pxp is on (Sashiko)
+    - deny if secondary mq (Sashiko)
+    - deny if parallel (Sashiko)
+    - really deny if pxp (Claude)
+v5: - fix the multiqueue (Sashiko)
 
 Cc: Matthew Brost <matthew.brost@intel.com>
 Signed-off-by: Dominik Grzegorzek <dominik.grzegorzek@intel.com>
 Signed-off-by: Mika Kuoppala <mika.kuoppala@linux.intel.com>
-Reviewed-by: Maciej Patelczyk <maciej.patelczyk@intel.com>
-(cherry-picked from commit fd4a937235bc6f974554c64cdbaab1297f39f806 eudebug-v3-xe3p-prelim)
-Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
+(cherry-picked from commit 7335fbcb79be37063eafa5b902941f24d1fd7066 eudebug-v11-xe3p-prelim)
+Signed-off-by: Kanaka Raju Nayana <kanaka.raju.nayana@intel.com>
 ---
- drivers/gpu/drm/xe/xe_eudebug.c          |  4 +--
- drivers/gpu/drm/xe/xe_exec_queue.c       | 45 ++++++++++++++++++++++--
- drivers/gpu/drm/xe/xe_exec_queue.h       |  2 ++
- drivers/gpu/drm/xe/xe_exec_queue_types.h |  7 ++++
- drivers/gpu/drm/xe/xe_lrc.c              | 10 ++++++
- include/uapi/drm/xe_drm.h                |  2 ++
- 6 files changed, 66 insertions(+), 4 deletions(-)
+ .../ABI/testing/sysfs-driver-intel-xe-eudebug | 10 +++
+ drivers/gpu/drm/xe/xe_exec_queue.c            | 81 ++++++++++++++++++-
+ drivers/gpu/drm/xe/xe_exec_queue.h            |  2 +
+ drivers/gpu/drm/xe/xe_exec_queue_types.h      |  7 ++
+ drivers/gpu/drm/xe/xe_hw_engine.h             |  9 +++
+ include/uapi/drm/xe_drm.h                     | 12 +++
+ 6 files changed, 120 insertions(+), 1 deletion(-)
 
-diff --git a/drivers/gpu/drm/xe/xe_eudebug.c b/drivers/gpu/drm/xe/xe_eudebug.c
-index fcb1e0f19..6c3aae821 100644
---- a/drivers/gpu/drm/xe/xe_eudebug.c
-+++ b/drivers/gpu/drm/xe/xe_eudebug.c
-@@ -1282,7 +1282,7 @@ static int exec_queue_create_event(struct xe_eudebug *d,
- 	u64 h_lrc[XE_HW_ENGINE_MAX_INSTANCE], seqno;
- 	int i;
+diff --git a/Documentation/ABI/testing/sysfs-driver-intel-xe-eudebug b/Documentation/ABI/testing/sysfs-driver-intel-xe-eudebug
+index 884a79178..50ab7db1f 100644
+--- a/Documentation/ABI/testing/sysfs-driver-intel-xe-eudebug
++++ b/Documentation/ABI/testing/sysfs-driver-intel-xe-eudebug
+@@ -24,6 +24,16 @@ Description:	RW. Controls whether the EU debugger interface is armed for
+ 		have to close them or be terminated. A connection shows up as
+ 		an "anon_inode:[xe_eudebug]" entry under /proc/<pid>/fd.
  
--	if (!xe_exec_queue_is_lr(q))
-+	if (!xe_exec_queue_is_debuggable(q))
- 		return 0;
- 
- 	h_c = find_handle(d->res, XE_EUDEBUG_RES_TYPE_CLIENT, xef);
-@@ -1334,7 +1334,7 @@ static int exec_queue_destroy_event(struct xe_eudebug *d,
- 	u64 h_lrc[XE_HW_ENGINE_MAX_INSTANCE], seqno;
- 	int i;
- 
--	if (!xe_exec_queue_is_lr(q))
-+	if (!xe_exec_queue_is_debuggable(q))
- 		return 0;
- 
- 	h_c = find_handle(d->res, XE_EUDEBUG_RES_TYPE_CLIENT, xef);
++		Once enabled, any client with access to the render node can
++		also create debuggable exec queues
++		(DRM_XE_EXEC_QUEUE_SET_PROPERTY_EUDEBUG), whether or not a
++		debugger is attached. While such a queue executes, the other
++		render and compute engines of its tile are kept idle
++		(runalone), and as its preemption timeout is infinite it is
++		not reset if it does not yield the engine when preempted.
++		Work from other clients on those engines can therefore be
++		held off for as long as such a queue keeps running.
++
+ 		Each connection allocates about 4 MiB of kernel memory for
+ 		its event queue, held until the connection is closed. The
+ 		number of connections is not limited beyond the file
 diff --git a/drivers/gpu/drm/xe/xe_exec_queue.c b/drivers/gpu/drm/xe/xe_exec_queue.c
-index d5cf98577..3c32b324c 100644
+index 8d13e7a05..c139e2475 100644
 --- a/drivers/gpu/drm/xe/xe_exec_queue.c
 +++ b/drivers/gpu/drm/xe/xe_exec_queue.c
-@@ -391,8 +391,8 @@ static void __xe_exec_queue_fini(struct xe_exec_queue *q)
+@@ -29,6 +29,7 @@
+ #include "xe_trace.h"
+ #include "xe_vm.h"
+ #include "xe_pxp.h"
++#include "xe_eudebug.h"
  
- static int __xe_exec_queue_init(struct xe_exec_queue *q, u32 exec_queue_flags)
- {
--	int i, err;
- 	u32 flags = 0;
-+	int i, err;
- 
- 	/*
- 	 * PXP workloads executing on RCS or CCS must run in isolation (i.e. no
-@@ -414,6 +414,9 @@ static int __xe_exec_queue_init(struct xe_exec_queue *q, u32 exec_queue_flags)
+ /**
+  * DOC: Execution Queue
+@@ -413,6 +414,9 @@ static int __xe_exec_queue_init(struct xe_exec_queue *q, u32 exec_queue_flags)
  	if (q->flags & EXEC_QUEUE_FLAG_DISABLE_STATE_CACHE_PERF_FIX)
  		flags |= XE_LRC_DISABLE_STATE_CACHE_PERF_FIX;
  
@@ -79,7 +76,7 @@ index d5cf98577..3c32b324c 100644
  	err = q->ops->init(q);
  	if (err)
  		return err;
-@@ -1055,6 +1058,42 @@ static int exec_queue_set_state_cache_perf_fix(struct xe_device *xe, struct xe_e
+@@ -1054,6 +1058,57 @@ static int exec_queue_set_state_cache_perf_fix(struct xe_device *xe, struct xe_e
  	return 0;
  }
  
@@ -88,8 +85,7 @@ index d5cf98577..3c32b324c 100644
 +{
 +	const u64 known_flags = DRM_XE_EXEC_QUEUE_EUDEBUG_FLAG_ENABLE;
 +
-+	if (XE_IOCTL_DBG(xe, (q->class != XE_ENGINE_CLASS_RENDER &&
-+			      q->class != XE_ENGINE_CLASS_COMPUTE)))
++	if (XE_IOCTL_DBG(xe, !xe_engine_supports_eudebug(q->class)))
 +		return -EINVAL;
 +
 +	if (XE_IOCTL_DBG(xe, (value & ~known_flags)))
@@ -98,15 +94,24 @@ index d5cf98577..3c32b324c 100644
 +	if (XE_IOCTL_DBG(xe, !IS_ENABLED(CONFIG_DRM_XE_EUDEBUG)))
 +		return -EOPNOTSUPP;
 +
-+	if (XE_IOCTL_DBG(xe, !xe_exec_queue_is_lr(q)))
-+		return -EINVAL;
 +	/*
-+	 * We want to explicitly set the global feature if
-+	 * property is set.
++	 * The preemption timeout below is infinite, which is only safe where
++	 * no dma-fence waits for the queue to be preempted: a fault mode vm
++	 * has no preempt fences.
 +	 */
++	if (XE_IOCTL_DBG(xe, !xe_exec_queue_is_lr(q) ||
++			 !xe_vm_in_fault_mode(q->vm)))
++		return -EINVAL;
++
++	if (XE_IOCTL_DBG(xe, xe_exec_queue_is_parallel(q)))
++		return -EINVAL;
++
 +	if (XE_IOCTL_DBG(xe,
 +			 !(value & DRM_XE_EXEC_QUEUE_EUDEBUG_FLAG_ENABLE)))
 +		return -EINVAL;
++
++	if (XE_IOCTL_DBG(xe, !xe_eudebug_is_enabled(xe)))
++		return -EPERM;
 +
 +	q->eudebug_flags = EXEC_QUEUE_EUDEBUG_FLAG_ENABLE;
 +	q->sched_props.preempt_timeout_us = 0;
@@ -114,7 +119,14 @@ index d5cf98577..3c32b324c 100644
 +	return 0;
 +}
 +
-+int xe_exec_queue_is_debuggable(struct xe_exec_queue *q)
++/**
++ * xe_exec_queue_is_debuggable() - Whether an exec_queue is debuggable
++ * @q: The exec_queue
++ *
++ * Return: True if @q was created with %DRM_XE_EXEC_QUEUE_SET_PROPERTY_EUDEBUG,
++ * false otherwise.
++ */
++bool xe_exec_queue_is_debuggable(struct xe_exec_queue *q)
 +{
 +	return q->eudebug_flags & EXEC_QUEUE_EUDEBUG_FLAG_ENABLE;
 +}
@@ -122,7 +134,7 @@ index d5cf98577..3c32b324c 100644
  typedef int (*xe_exec_queue_set_property_fn)(struct xe_device *xe,
  					     struct xe_exec_queue *q,
  					     u64 value);
-@@ -1069,6 +1108,7 @@ static const xe_exec_queue_set_property_fn exec_queue_set_property_funcs[] = {
+@@ -1068,6 +1123,7 @@ static const xe_exec_queue_set_property_fn exec_queue_set_property_funcs[] = {
  							exec_queue_set_multi_queue_priority,
  	[DRM_XE_EXEC_QUEUE_SET_DISABLE_STATE_CACHE_PERF_FIX] =
  							exec_queue_set_state_cache_perf_fix,
@@ -130,7 +142,36 @@ index d5cf98577..3c32b324c 100644
  };
  
  /**
-@@ -1176,7 +1216,8 @@ static int exec_queue_user_ext_set_property(struct xe_device *xe,
+@@ -1140,6 +1196,28 @@ static int exec_queue_user_ext_check(struct xe_exec_queue *q, u64 properties)
+ 			 (properties & BIT_ULL(DRM_XE_EXEC_QUEUE_SET_PROPERTY_PXP_TYPE))))
+ 		return -EINVAL;
+ 
++	/*
++	 * A debugger can inspect and modify the EU state and memory of a
++	 * debuggable queue, so it must not be combined with protected content.
++	 * Test the property mask rather than the queue state, as the extensions
++	 * are applied in the order userspace chained them and either one may be
++	 * processed first.
++	 */
++	if (XE_IOCTL_DBG(xe, (properties & BIT_ULL(DRM_XE_EXEC_QUEUE_SET_PROPERTY_EUDEBUG)) &&
++			 (properties & BIT_ULL(DRM_XE_EXEC_QUEUE_SET_PROPERTY_PXP_TYPE))))
++		return -EINVAL;
++
++	/*
++	 * EUDEBUG turns on runalone, which lets a single engine of the group
++	 * execute at a time, while a multi-queue group is there to run several
++	 * in parallel. Reject the combination. Testing the property mask
++	 * covers the primary as well, and does not depend on the order in
++	 * which userspace chained the extensions.
++	 */
++	if (XE_IOCTL_DBG(xe, (properties & BIT_ULL(DRM_XE_EXEC_QUEUE_SET_PROPERTY_EUDEBUG)) &&
++			 (properties & BIT_ULL(DRM_XE_EXEC_QUEUE_SET_PROPERTY_MULTI_GROUP))))
++		return -EINVAL;
++
+ 	return 0;
+ }
+ 
+@@ -1175,7 +1253,8 @@ static int exec_queue_user_ext_set_property(struct xe_device *xe,
  			 ext.property != DRM_XE_EXEC_QUEUE_SET_HANG_REPLAY_STATE &&
  			 ext.property != DRM_XE_EXEC_QUEUE_SET_PROPERTY_MULTI_GROUP &&
  			 ext.property != DRM_XE_EXEC_QUEUE_SET_PROPERTY_MULTI_QUEUE_PRIORITY &&
@@ -141,21 +182,21 @@ index d5cf98577..3c32b324c 100644
  
  	idx = array_index_nospec(ext.property, ARRAY_SIZE(exec_queue_set_property_funcs));
 diff --git a/drivers/gpu/drm/xe/xe_exec_queue.h b/drivers/gpu/drm/xe/xe_exec_queue.h
-index 55f5f4cbb..a8e1bdaa3 100644
+index 0225426c5..cf2da3c94 100644
 --- a/drivers/gpu/drm/xe/xe_exec_queue.h
 +++ b/drivers/gpu/drm/xe/xe_exec_queue.h
-@@ -163,4 +163,6 @@ int xe_exec_queue_contexts_hwsp_rebase(struct xe_exec_queue *q, void *scratch);
+@@ -162,4 +162,6 @@ int xe_exec_queue_contexts_hwsp_rebase(struct xe_exec_queue *q, void *scratch);
  struct xe_lrc *xe_exec_queue_lrc(struct xe_exec_queue *q);
  struct xe_lrc *xe_exec_queue_get_lrc(struct xe_exec_queue *q, u16 idx);
  
-+int xe_exec_queue_is_debuggable(struct xe_exec_queue *q);
++bool xe_exec_queue_is_debuggable(struct xe_exec_queue *q);
 +
  #endif
 diff --git a/drivers/gpu/drm/xe/xe_exec_queue_types.h b/drivers/gpu/drm/xe/xe_exec_queue_types.h
-index 972fd77eb..14de1b828 100644
+index 836f88fc0..aa22611bd 100644
 --- a/drivers/gpu/drm/xe/xe_exec_queue_types.h
 +++ b/drivers/gpu/drm/xe/xe_exec_queue_types.h
-@@ -150,6 +150,13 @@ struct xe_exec_queue {
+@@ -157,6 +157,13 @@ struct xe_exec_queue {
  	/** @ban_reason: Bitmask of ban reasons (DRM_XE_EXEC_QUEUE_BAN_REASON_*) */
  	atomic_t ban_reason;
  
@@ -169,32 +210,46 @@ index 972fd77eb..14de1b828 100644
  	union {
  		/** @multi_gt_list: list head for VM bind engines if multi-GT */
  		struct list_head multi_gt_list;
-diff --git a/drivers/gpu/drm/xe/xe_lrc.c b/drivers/gpu/drm/xe/xe_lrc.c
-index 5396eb370..e72b76945 100644
---- a/drivers/gpu/drm/xe/xe_lrc.c
-+++ b/drivers/gpu/drm/xe/xe_lrc.c
-@@ -1737,6 +1737,16 @@ static int xe_lrc_init(struct xe_lrc *lrc, struct xe_hw_engine *hwe, struct xe_v
- 	if (vm && vm->xef)
- 		xe_drm_client_add_bo(vm->xef->client, lrc->bo);
+diff --git a/drivers/gpu/drm/xe/xe_hw_engine.h b/drivers/gpu/drm/xe/xe_hw_engine.h
+index c3ee37f8c..532d69677 100644
+--- a/drivers/gpu/drm/xe/xe_hw_engine.h
++++ b/drivers/gpu/drm/xe/xe_hw_engine.h
+@@ -78,4 +78,13 @@ enum xe_force_wake_domains xe_hw_engine_to_fw_domain(struct xe_hw_engine *hwe);
  
-+	if (init_flags & XE_LRC_CREATE_RUNALONE) {
-+		u32 ctx_control = xe_lrc_read_ctx_reg(lrc, CTX_CONTEXT_CONTROL);
-+
-+		drm_dbg(&xe->drm, "read CTX_CONTEXT_CONTROL: 0x%x\n", ctx_control);
-+		ctx_control |= REG_MASKED_FIELD_ENABLE(CTX_CTRL_RUN_ALONE);
-+		drm_dbg(&xe->drm, "written CTX_CONTEXT_CONTROL: 0x%x\n", ctx_control);
-+
-+		xe_lrc_write_ctx_reg(lrc, CTX_CONTEXT_CONTROL, ctx_control);
-+	}
-+
- 	return 0;
+ u32 xe_hw_engine_mmio_read32(struct xe_hw_engine *hwe, struct xe_reg reg);
  
- err_lrc_finish:
++static inline bool xe_engine_supports_eudebug(const enum xe_engine_class ec)
++{
++	if (ec == XE_ENGINE_CLASS_COMPUTE ||
++	    ec == XE_ENGINE_CLASS_RENDER)
++		return true;
++
++	return false;
++}
++
+ #endif
 diff --git a/include/uapi/drm/xe_drm.h b/include/uapi/drm/xe_drm.h
-index 13a104261..9d5be46e8 100644
+index e84b11324..1a157bf15 100644
 --- a/include/uapi/drm/xe_drm.h
 +++ b/include/uapi/drm/xe_drm.h
-@@ -1442,6 +1442,8 @@ struct drm_xe_exec_queue_create {
+@@ -1396,6 +1396,16 @@ struct drm_xe_vm_get_property {
+  *  - %DRM_XE_EXEC_QUEUE_SET_DISABLE_STATE_CACHE_PERF_FIX - Set the queue to
+  *    enable render color cache keying on BTP+BTI instead of just BTI
+  *    (only valid for render queues).
++ *  - %DRM_XE_EXEC_QUEUE_SET_PROPERTY_EUDEBUG - Make the queue debuggable
++ *    by an EU debugger. The queue runs in runalone mode, one engine at
++ *    a time, with a preemption timeout of 0. Fails with -EINVAL unless
++ *    the value is exactly %DRM_XE_EXEC_QUEUE_EUDEBUG_FLAG_ENABLE and the
++ *    queue is a width 1 render or compute queue on a VM created with
++ *    %DRM_XE_VM_CREATE_FLAG_FAULT_MODE,
++ *    not combined with %DRM_XE_EXEC_QUEUE_SET_PROPERTY_PXP_TYPE or
++ *    %DRM_XE_EXEC_QUEUE_SET_PROPERTY_MULTI_GROUP. Fails with
++ *    -EOPNOTSUPP if the kernel is built without CONFIG_DRM_XE_EUDEBUG,
++ *    and with -EPERM if eudebug is not enabled through sysfs.
+  *
+  * The example below shows how to use &struct drm_xe_exec_queue_create to create
+  * a simple exec_queue (no parallel submission) of class
+@@ -1443,6 +1453,8 @@ struct drm_xe_exec_queue_create {
  #define     DRM_XE_MULTI_GROUP_CREATE				(1ull << 63)
  #define   DRM_XE_EXEC_QUEUE_SET_PROPERTY_MULTI_QUEUE_PRIORITY	5
  #define   DRM_XE_EXEC_QUEUE_SET_DISABLE_STATE_CACHE_PERF_FIX	6

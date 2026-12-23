@@ -38,6 +38,14 @@ usedefconfig:
 	@$(MAKE) -C kconf conf
 	@./kconf/conf --defconfig=defconfig Kconfig
 
+.PHONY: updateconfig
+updateconfig:
+ifeq ($(DISABLE_VSEC), 1)
+	@if grep -qE '^CPTCFG_INTEL_(VSEC|PMT_[A-Z_]+)=' .config; then			\
+		sed -i -E 's/^(CPTCFG_INTEL_(VSEC|PMT_[A-Z_]+))=.*/# \1 is not set/' .config	;\
+	fi
+endif
+
 .PHONY: savedefconfig
 savedefconfig:
 	@$(MAKE) -C kconf conf

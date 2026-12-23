@@ -10,7 +10,7 @@ ACTION="compile"
 show_help() {
 	echo "XE oot driver configure and compilation script"
         echo "Usage:"
-        echo "  $0 [ACTION] [HEADERS_PATH]"
+        echo "  $0 [ACTION] [HEADERS_PATH] [BUILD_CONFIG=<variant>]"
         echo ""
         echo "Actions:"
         echo "  configure - Run autotools and configure only (uses default headers)"
@@ -21,11 +21,28 @@ show_help() {
         echo "Examples:"
         echo "  $0 configure /path/to/kernel/headers # configure only"
         echo "  $0 compile /path/to/kernel/headers   # Use custom headers and compile"
+        echo "  $0 compile /path/to/kernel/headers BUILD_CONFIG=disablevsec"
         echo "  $0 clean                             # Clean all build artifacts"
         echo "  $0 help                              # Show this help"
         echo ""
         echo "Default headers: /lib/modules/\$(uname -r)/build"
+        echo ""
+        echo "Build config variants (argument or environment variable), see 'make -C src help':"
+        echo "  BUILD_CONFIG=disablevsec  - Skip DKMS PMT/VSEC modules, Xe uses base kernel PMT/VSEC"
+        echo "                              (base kernel PMT/VSEC must match the Xe PMT/VSEC interface)"
 }
+
+# Pull BUILD_CONFIG=<variant> out of the positional arguments
+nargs=$#
+while [ $nargs -gt 0 ]; do
+	arg="$1"
+	shift
+	nargs=$((nargs - 1))
+	case "$arg" in
+		BUILD_CONFIG=*) BUILD_CONFIG="${arg#BUILD_CONFIG=}" ;;
+		*) set -- "$@" "$arg" ;;
+	esac
+done
 
 if [ ! -z "$1" ]; then
         case "$1" in
@@ -66,6 +83,10 @@ if [ ! -z "$1" ]; then
 fi
 
 echo "Using Headers from folder $HEADERS"
+if [ -n "$BUILD_CONFIG" ]; then
+	echo "Using BUILD_CONFIG=$BUILD_CONFIG"
+	export BUILD_CONFIG
+fi
 
 echo "Running Autotools"
 autoreconf --install;

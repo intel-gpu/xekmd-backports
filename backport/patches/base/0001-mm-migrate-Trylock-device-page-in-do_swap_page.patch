@@ -2,6 +2,9 @@ From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Matthew Brost <matthew.brost@intel.com>
 Date: Tue, 12 May 2026 10:18:33 +0530
 Subject: mm/migrate: Trylock device page in do_swap_page
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
 
 Avoid multiple CPU page faults to the same device page racing by trying
 to lock the page in do_swap_page before taking an extra reference to the
@@ -40,8 +43,8 @@ Link: https://patchwork.freedesktop.org/patch/msgid/20250306012657.3505757-4-mat
 Signed-off-by: Varun Gupta <varun.gupta@intel.com>
 ---
  mm/memory.c         | 13 ++++++++----
- mm/migrate_device.c | 49 +++++++++++++++++++++++++++++++++++++--------
- 2 files changed, 50 insertions(+), 12 deletions(-)
+ mm/migrate_device.c | 52 +++++++++++++++++++++++++++++++++++++--------
+ 2 files changed, 52 insertions(+), 13 deletions(-)
 
 diff --git a/mm/memory.c b/mm/memory.c
 index fd917a5bc..795b3b9b4 100644
@@ -68,7 +71,7 @@ index fd917a5bc..795b3b9b4 100644
  			ret = VM_FAULT_HWPOISON;
  		} else if (is_pte_marker_entry(entry)) {
 diff --git a/mm/migrate_device.c b/mm/migrate_device.c
-index 8eace07de..3802a853e 100644
+index 058bbb624..3802a853e 100644
 --- a/mm/migrate_device.c
 +++ b/mm/migrate_device.c
 @@ -60,6 +60,7 @@ static int migrate_vma_collect_pmd(pmd_t *pmdp,
@@ -210,6 +213,16 @@ index 8eace07de..3802a853e 100644
  EXPORT_SYMBOL(migrate_device_finalize);
  
  /**
+@@ -866,7 +899,8 @@ EXPORT_SYMBOL(migrate_device_finalize);
+  */
+ void migrate_vma_finalize(struct migrate_vma *migrate)
+ {
+-	migrate_device_finalize(migrate->src, migrate->dst, migrate->npages);
++	__migrate_device_finalize(migrate->src, migrate->dst, migrate->npages,
++				  migrate->fault_page);
+ }
+ EXPORT_SYMBOL(migrate_vma_finalize);
+ 
 -- 
 2.43.0
 

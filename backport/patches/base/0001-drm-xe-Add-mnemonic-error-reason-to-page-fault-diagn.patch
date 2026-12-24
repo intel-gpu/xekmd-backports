@@ -43,7 +43,7 @@ Signed-off-by: Pravalika Gurram <pravalika.gurram@intel.com>
  5 files changed, 250 insertions(+), 25 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/xe_pagefault.c b/drivers/gpu/drm/xe/xe_pagefault.c
-index dc43d3737..f99c36c7b 100644
+index 10878822bef544cc9e29454114618cd2cfe043c0..3db10b58ac6f1b246daeaaa6a73eba3c34420949 100644
 --- a/drivers/gpu/drm/xe/xe_pagefault.c
 +++ b/drivers/gpu/drm/xe/xe_pagefault.c
 @@ -158,8 +158,14 @@ static int xe_pagefault_handle_vma(struct xe_gt *gt, struct xe_vma *vma,
@@ -94,14 +94,14 @@ index dc43d3737..f99c36c7b 100644
  
  			/* Bind VMA only to the GT that has faulted */
  			trace_xe_vma_pf_bind(vma);
-@@ -206,6 +218,7 @@ static int xe_pagefault_handle_vma(struct xe_gt *gt, struct xe_vma *vma,
+@@ -208,6 +220,7 @@
  			if (IS_ERR(fence)) {
  				err = PTR_ERR(fence);
  				xe_validation_retry_on_oom(&ctx, &err);
 +				xe_pagefault_set_error(pf, XE_PAGEFAULT_ERROR_VMA_REBIND);
  				break;
  			}
- 		}
+ 
 @@ -230,16 +243,22 @@ xe_pagefault_access_is_atomic(enum xe_pagefault_access_type access_type)
  	return (access_type & XE_PAGEFAULT_ACCESS_TYPE_MASK) == XE_PAGEFAULT_ACCESS_TYPE_ATOMIC;
  }

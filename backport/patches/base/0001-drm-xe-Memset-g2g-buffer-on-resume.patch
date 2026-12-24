@@ -30,10 +30,10 @@ Signed-off-by: Pravalika Gurram <pravalika.gurram@intel.com>
  7 files changed, 48 insertions(+), 2 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/xe_gt.c b/drivers/gpu/drm/xe/xe_gt.c
-index 478e04703..116b51caf 100644
+index d6bf92ea865a4..3ef4b83801245 100644
 --- a/drivers/gpu/drm/xe/xe_gt.c
 +++ b/drivers/gpu/drm/xe/xe_gt.c
-@@ -1064,6 +1064,19 @@ int xe_gt_sanitize_freq(struct xe_gt *gt)
+@@ -1091,6 +1091,19 @@ int xe_gt_sanitize_freq(struct xe_gt *gt)
  	return ret;
  }
  
@@ -54,7 +54,7 @@ index 478e04703..116b51caf 100644
  {
  	int err;
 diff --git a/drivers/gpu/drm/xe/xe_gt.h b/drivers/gpu/drm/xe/xe_gt.h
-index 65a4655b0..5c57f5a45 100644
+index 7b6952fe804c4..7d292f9d0be74 100644
 --- a/drivers/gpu/drm/xe/xe_gt.h
 +++ b/drivers/gpu/drm/xe/xe_gt.h
 @@ -58,6 +58,7 @@ void xe_gt_record_user_engines(struct xe_gt *gt);
@@ -66,10 +66,10 @@ index 65a4655b0..5c57f5a45 100644
  void xe_gt_reset_async(struct xe_gt *gt);
  int xe_gt_runtime_resume(struct xe_gt *gt);
 diff --git a/drivers/gpu/drm/xe/xe_guc.c b/drivers/gpu/drm/xe/xe_guc.c
-index 3bb4aea30..373ba9e35 100644
+index c2afba7546780..47cb44bda123d 100644
 --- a/drivers/gpu/drm/xe/xe_guc.c
 +++ b/drivers/gpu/drm/xe/xe_guc.c
-@@ -1739,6 +1739,21 @@ int xe_guc_start(struct xe_guc *guc)
+@@ -1756,6 +1756,21 @@ int xe_guc_start(struct xe_guc *guc)
  	return xe_guc_submit_start(guc);
  }
  
@@ -92,10 +92,10 @@ index 3bb4aea30..373ba9e35 100644
   * xe_guc_runtime_suspend() - GuC runtime suspend
   * @guc: The GuC object
 diff --git a/drivers/gpu/drm/xe/xe_guc.h b/drivers/gpu/drm/xe/xe_guc.h
-index 61e3ee19a..32d539960 100644
+index 75c4b9acb065a..543ba4e5981e3 100644
 --- a/drivers/gpu/drm/xe/xe_guc.h
 +++ b/drivers/gpu/drm/xe/xe_guc.h
-@@ -37,6 +37,7 @@ int xe_guc_init(struct xe_guc *guc);
+@@ -38,6 +38,7 @@ int xe_guc_init(struct xe_guc *guc);
  int xe_guc_init_post_hwconfig(struct xe_guc *guc);
  int xe_guc_post_load_init(struct xe_guc *guc);
  int xe_guc_reset(struct xe_guc *guc);
@@ -104,11 +104,11 @@ index 61e3ee19a..32d539960 100644
  int xe_guc_min_load_for_hwconfig(struct xe_guc *guc);
  int xe_guc_enable_communication(struct xe_guc *guc);
 diff --git a/drivers/gpu/drm/xe/xe_pm.c b/drivers/gpu/drm/xe/xe_pm.c
-index 40b31127e..f7e277025 100644
+index a5292f4067bf3..b3ca14eb08f11 100644
 --- a/drivers/gpu/drm/xe/xe_pm.c
 +++ b/drivers/gpu/drm/xe/xe_pm.c
 @@ -247,7 +247,7 @@ int xe_pm_resume(struct xe_device *xe)
- 		return err;
+ 		xe_wa_apply_tile_workarounds(tile);
  
  	for_each_gt(gt, xe, id)
 -		xe_gt_idle_disable_c6(gt);
@@ -116,8 +116,8 @@ index 40b31127e..f7e277025 100644
  
  	xe_display_pm_resume_early(xe);
  
-@@ -682,7 +682,7 @@ int xe_pm_runtime_resume(struct xe_device *xe)
- 			goto out;
+@@ -686,7 +686,7 @@ int xe_pm_runtime_resume(struct xe_device *xe)
+ 			xe_wa_apply_tile_workarounds(tile);
  
  		for_each_gt(gt, xe, id)
 -			xe_gt_idle_disable_c6(gt);
@@ -126,7 +126,7 @@ index 40b31127e..f7e277025 100644
  		xe_display_pm_resume_early(xe);
  
 diff --git a/drivers/gpu/drm/xe/xe_uc.c b/drivers/gpu/drm/xe/xe_uc.c
-index 65f59f061..9c23c545c 100644
+index 686c28856014c..89040d9fa05ff 100644
 --- a/drivers/gpu/drm/xe/xe_uc.c
 +++ b/drivers/gpu/drm/xe/xe_uc.c
 @@ -12,6 +12,7 @@
@@ -159,7 +159,7 @@ index 65f59f061..9c23c545c 100644
   * xe_uc_runtime_suspend() - UC runtime suspend
   * @uc: the UC object
 diff --git a/drivers/gpu/drm/xe/xe_uc.h b/drivers/gpu/drm/xe/xe_uc.h
-index 255a54a8f..7a05f4a97 100644
+index 23bc0ce1c42f2..3c56327fb3f95 100644
 --- a/drivers/gpu/drm/xe/xe_uc.h
 +++ b/drivers/gpu/drm/xe/xe_uc.h
 @@ -13,6 +13,7 @@ int xe_uc_init(struct xe_uc *uc);

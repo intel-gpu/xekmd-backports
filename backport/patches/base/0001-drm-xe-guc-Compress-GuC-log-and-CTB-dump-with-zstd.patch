@@ -46,10 +46,10 @@ Signed-off-by: Pravalika Gurram <pravalika.gurram@intel.com>
  6 files changed, 190 insertions(+), 29 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/Kconfig b/drivers/gpu/drm/xe/Kconfig
-index 4d7dcaff2b91..0d87251c5d7c 100644
+index 64bbfa88b27a1..f8ecb595dd21a 100644
 --- a/drivers/gpu/drm/xe/Kconfig
 +++ b/drivers/gpu/drm/xe/Kconfig
-@@ -101,6 +101,21 @@ config DRM_XE_PAGEMAP
+@@ -102,6 +102,21 @@ config DRM_XE_PAGEMAP
  
  	  If in doubt say "Y".
  
@@ -72,7 +72,7 @@ index 4d7dcaff2b91..0d87251c5d7c 100644
  	string "Force probe xe for selected Intel hardware IDs"
  	depends on DRM_XE
 diff --git a/drivers/gpu/drm/xe/xe_devcoredump.c b/drivers/gpu/drm/xe/xe_devcoredump.c
-index ab681b148869..133cbe196d66 100644
+index 6bee8933f9578..b105855704bae 100644
 --- a/drivers/gpu/drm/xe/xe_devcoredump.c
 +++ b/drivers/gpu/drm/xe/xe_devcoredump.c
 @@ -110,9 +110,9 @@ static ssize_t __xe_devcoredump_read(char *buffer, ssize_t count,
@@ -88,10 +88,10 @@ index ab681b148869..133cbe196d66 100644
  	drm_puts(&p, "\n**** Contexts ****\n");
  	xe_guc_exec_queue_snapshot_print(ss->ge, &p);
 diff --git a/drivers/gpu/drm/xe/xe_guc_ct.c b/drivers/gpu/drm/xe/xe_guc_ct.c
-index da5ce97484b8..0d2464c72277 100644
+index 789d15dcd0944..a9e9e61c29aca 100644
 --- a/drivers/gpu/drm/xe/xe_guc_ct.c
 +++ b/drivers/gpu/drm/xe/xe_guc_ct.c
-@@ -2201,11 +2201,12 @@ struct xe_guc_ct_snapshot *xe_guc_ct_snapshot_capture(struct xe_guc_ct *ct)
+@@ -2188,11 +2188,12 @@ struct xe_guc_ct_snapshot *xe_guc_ct_snapshot_capture(struct xe_guc_ct *ct)
   * xe_guc_ct_snapshot_print - Print out a given GuC CT snapshot.
   * @snapshot: GuC CT snapshot object.
   * @p: drm_printer where it will be printed out.
@@ -105,7 +105,7 @@ index da5ce97484b8..0d2464c72277 100644
  {
  	if (!snapshot)
  		return;
-@@ -2219,11 +2220,10 @@ void xe_guc_ct_snapshot_print(struct xe_guc_ct_snapshot *snapshot,
+@@ -2206,11 +2207,10 @@ void xe_guc_ct_snapshot_print(struct xe_guc_ct_snapshot *snapshot,
  		drm_printf(p, "\tg2h outstanding: %d\n",
  			   snapshot->g2h_outstanding);
  
@@ -121,7 +121,7 @@ index da5ce97484b8..0d2464c72277 100644
  	} else {
  		drm_puts(p, "CT disabled\n");
  	}
-@@ -2257,9 +2257,10 @@ void xe_guc_ct_snapshot_free(struct xe_guc_ct_snapshot *snapshot)
+@@ -2244,9 +2244,10 @@ void xe_guc_ct_snapshot_free(struct xe_guc_ct_snapshot *snapshot)
  void xe_guc_ct_print(struct xe_guc_ct *ct, struct drm_printer *p, bool want_ctb)
  {
  	struct xe_guc_ct_snapshot *snapshot;
@@ -133,7 +133,7 @@ index da5ce97484b8..0d2464c72277 100644
  	xe_guc_ct_snapshot_free(snapshot);
  }
  
-@@ -2357,10 +2358,10 @@ static void ct_dead_print(struct xe_dead_ct *dead)
+@@ -2344,10 +2345,10 @@ static void ct_dead_print(struct xe_dead_ct *dead)
  	drm_printf(&lp, "\tTile: %d\n", gt->tile->id);
  
  	drm_puts(&lp, "**** GuC Log ****\n");
@@ -147,7 +147,7 @@ index da5ce97484b8..0d2464c72277 100644
  	drm_puts(&lp, "Done.\n");
  }
 diff --git a/drivers/gpu/drm/xe/xe_guc_ct.h b/drivers/gpu/drm/xe/xe_guc_ct.h
-index e2a33249d65d..f3af15c95c75 100644
+index 3ddc665ab84ad..f950d68a060a9 100644
 --- a/drivers/gpu/drm/xe/xe_guc_ct.h
 +++ b/drivers/gpu/drm/xe/xe_guc_ct.h
 @@ -12,6 +12,7 @@
@@ -169,20 +169,20 @@ index e2a33249d65d..f3af15c95c75 100644
  void xe_guc_ct_print(struct xe_guc_ct *ct, struct drm_printer *p, bool want_ctb);
  
 diff --git a/drivers/gpu/drm/xe/xe_guc_log.c b/drivers/gpu/drm/xe/xe_guc_log.c
-index 7d006268ce91..47adaf70d5bf 100644
+index b0d8f6fb5ed55..2307cd6b72c5c 100644
 --- a/drivers/gpu/drm/xe/xe_guc_log.c
 +++ b/drivers/gpu/drm/xe/xe_guc_log.c
 @@ -6,6 +6,9 @@
  #include "xe_guc_log.h"
  
- #include <linux/fault-inject.h>
+ #include <linux/error-injection.h>
 +#if IS_ENABLED(CONFIG_DRM_XE_COMPRESS_DUMP)
 +#include <linux/zstd.h>
 +#endif
  
- #include <linux/utsname.h>
- #include <drm/drm_managed.h>
-@@ -226,16 +229,155 @@ struct xe_guc_log_snapshot *xe_guc_log_snapshot_capture(struct xe_guc_log *log,
+ #include <linux/mmzone.h>
+ #include <linux/string.h>
+@@ -234,16 +237,155 @@ struct xe_guc_log_snapshot *xe_guc_log_snapshot_capture(struct xe_guc_log *log,
  	return snapshot;
  }
  
@@ -342,7 +342,7 @@ index 7d006268ce91..47adaf70d5bf 100644
  	if (!snapshot) {
  		drm_printf(p, "GuC log snapshot not allocated!\n");
  		return;
-@@ -249,16 +391,9 @@ void xe_guc_log_snapshot_print(struct xe_guc_log_snapshot *snapshot, struct drm_
+@@ -257,16 +399,9 @@ void xe_guc_log_snapshot_print(struct xe_guc_log_snapshot *snapshot, struct drm_
  	drm_printf(p, "GuC timestamp: 0x%08llX [%llu]\n", snapshot->stamp, snapshot->stamp);
  	drm_printf(p, "Log level: %u\n", snapshot->level);
  
@@ -362,7 +362,7 @@ index 7d006268ce91..47adaf70d5bf 100644
  }
  
  static inline void lfd_output_binary(struct drm_printer *p, char *buf, int buf_size)
-@@ -599,12 +734,13 @@ void xe_guc_log_print_dmesg(struct xe_guc_log *log)
+@@ -614,12 +749,13 @@ void xe_guc_log_print_dmesg(struct xe_guc_log *log)
  void xe_guc_log_print(struct xe_guc_log *log, struct drm_printer *p)
  {
  	struct xe_guc_log_snapshot *snapshot;
@@ -379,7 +379,7 @@ index 7d006268ce91..47adaf70d5bf 100644
  }
  
 diff --git a/drivers/gpu/drm/xe/xe_guc_log.h b/drivers/gpu/drm/xe/xe_guc_log.h
-index 4649a260755e..3e97647ee8b5 100644
+index 4649a260755ed..3e97647ee8b58 100644
 --- a/drivers/gpu/drm/xe/xe_guc_log.h
 +++ b/drivers/gpu/drm/xe/xe_guc_log.h
 @@ -11,6 +11,7 @@

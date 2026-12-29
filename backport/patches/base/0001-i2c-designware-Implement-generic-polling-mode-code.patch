@@ -1,30 +1,38 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Jarkko Nikula <jarkko.nikula@linux.intel.com>
-Date: Wed, 30 Sep 2026 12:18:27 +0530
+Date: Tue, 29 Sep 2026 23:33:18 +0530
 Subject: i2c: designware: Implement generic polling mode code
 
 Add a generic polling transfer mode to the DesignWare master driver.
 Maintain a software shadow (sw_mask) of the interrupt mask in the
 DW_IC_INTR_MASK accessors so that, when ACCESS_POLLING is set, the
-controller runs with hardware interrupts masked and the master ISR is
-driven by hand from a timeout loop (i2c_dw_wait_transfer()). In polling
-mode the interrupt status is derived from DW_IC_RAW_INTR_STAT masked by
-the software shadow.
+controller runs with hardware interrupts masked and the transfer is
+driven from a timeout loop. In polling mode the interrupt status is
+derived from DW_IC_RAW_INTR_STAT masked by the software shadow.
 
 This is required by controllers that expose no usable IRQ line (for
 example the Intel Xe GPU I2C/SMBus controller).
+
+Follow the upstream layout: the event handling moves from
+i2c_dw_irq_handler_master() into i2c_dw_process_transfer(), which is
+called from both i2c_dw_isr() and the polling loop in
+i2c_dw_wait_transfer(). The handling of unexpected interrupts stays in
+i2c_dw_isr().
+
+Keeping the upstream function name also lets the out-of-tree Xe driver
+detect the backport the same way on all kernels.
 
 Signed-off-by: Jarkko Nikula jarkko.nikula@linux.intel.com
 Link: https://patchwork.ozlabs.org/project/linux-i2c/patch/20240131141653.2689260-8-jarkko.nikula@linux.intel.com/
 (backported from 197ecadad842855437a36ffc161648418ae02a97 linux-stable)
 Signed-off-by: Nitin Gote nitin.r.gote@intel.com
 ---
- drivers/i2c/busses/i2c-designware-core.h   |  7 +++-
- drivers/i2c/busses/i2c-designware-master.c | 41 ++++++++++++++++++++--
- 2 files changed, 44 insertions(+), 4 deletions(-)
+ drivers/i2c/busses/i2c-designware-core.h   | 12 ++-
+ drivers/i2c/busses/i2c-designware-master.c | 85 +++++++++++++++-------
+ 2 files changed, 68 insertions(+), 29 deletions(-)
 
 diff --git a/drivers/i2c/busses/i2c-designware-core.h b/drivers/i2c/busses/i2c-designware-core.h
-index b2a6e98ba..4f01e97a4 100644
+index 9aeacc557..296f434b7 100644
 --- a/drivers/i2c/busses/i2c-designware-core.h
 +++ b/drivers/i2c/busses/i2c-designware-core.h
 @@ -262,6 +262,7 @@ struct dw_i2c_dev {
@@ -43,7 +51,7 @@ index b2a6e98ba..4f01e97a4 100644
  
  #define MODEL_MSCC_OCELOT	BIT(8)
  #define MODEL_BAIKAL_BT1	BIT(9)
-@@ -336,7 +338,10 @@ static inline void __i2c_dw_disable_nowait(struct dw_i2c_dev *dev)
+@@ -336,13 +338,19 @@ static inline void __i2c_dw_disable_nowait(struct dw_i2c_dev *dev)
  static inline void __i2c_dw_write_intr_mask(struct dw_i2c_dev *dev,
  					    unsigned int intr_mask)
  {
@@ -54,9 +62,19 @@ index b2a6e98ba..4f01e97a4 100644
 +	regmap_write(dev->map, DW_IC_INTR_MASK, val);
  }
  
- void __i2c_dw_read_intr_mask(struct dw_i2c_dev *dev,
+ static inline void __i2c_dw_read_intr_mask(struct dw_i2c_dev *dev,
+ 					   unsigned int *intr_mask)
+ {
+-	regmap_read(dev->map, DW_IC_INTR_MASK, intr_mask);
++	if (dev->flags & ACCESS_POLLING)
++		*intr_mask = dev->sw_mask;
++	else
++		regmap_read(dev->map, DW_IC_INTR_MASK, intr_mask);
+ }
+ 
+ void __i2c_dw_disable(struct dw_i2c_dev *dev);
 diff --git a/drivers/i2c/busses/i2c-designware-master.c b/drivers/i2c/busses/i2c-designware-master.c
-index ede15a5a1..ff1127971 100644
+index ba26c2134..bb246f61e 100644
 --- a/drivers/i2c/busses/i2c-designware-master.c
 +++ b/drivers/i2c/busses/i2c-designware-master.c
 @@ -16,6 +16,7 @@
@@ -67,61 +85,31 @@ index ede15a5a1..ff1127971 100644
  #include <linux/module.h>
  #include <linux/pm_runtime.h>
  #include <linux/regmap.h>
-@@ -30,7 +31,10 @@
- void __i2c_dw_read_intr_mask(struct dw_i2c_dev *dev,
- 			     unsigned int *intr_mask)
- {
--	regmap_read(dev->map, DW_IC_INTR_MASK, intr_mask);
-+	if (dev->flags & ACCESS_POLLING)
-+		*intr_mask = dev->sw_mask;
-+	else
-+		regmap_read(dev->map, DW_IC_INTR_MASK, intr_mask);
- }
- EXPORT_SYMBOL_GPL(__i2c_dw_read_intr_mask);
- 
-@@ -579,6 +583,32 @@ i2c_dw_read(struct dw_i2c_dev *dev)
+@@ -572,6 +573,8 @@ i2c_dw_read(struct dw_i2c_dev *dev)
  	}
  }
  
-+static int i2c_dw_irq_handler_master(struct dw_i2c_dev *dev);
-+
-+/*
-+ * Wait for the current transfer to finish. In interrupt mode we sleep on the
-+ * completion, in polling mode we drive the master ISR by hand.
-+ */
-+static int i2c_dw_wait_transfer(struct dw_i2c_dev *dev, unsigned long timeout)
-+{
-+	if (!(dev->flags & ACCESS_POLLING))
-+		return wait_for_completion_timeout(&dev->cmd_complete, timeout) ?
-+			0 : -ETIMEDOUT;
-+
-+	timeout += jiffies;
-+	do {
-+		if (try_wait_for_completion(&dev->cmd_complete))
-+			return 0;
-+
-+		i2c_dw_irq_handler_master(dev);
-+
-+		/* Try to save some power */
-+		usleep_range(3, 25);
-+	} while (time_before(jiffies, timeout));
-+
-+	return -ETIMEDOUT;
-+}
++static int i2c_dw_wait_transfer(struct dw_i2c_dev *dev);
 +
  /*
   * Prepare controller for a transaction and call i2c_dw_xfer_msg.
   */
-@@ -630,7 +660,7 @@ i2c_dw_xfer(struct i2c_adapter *adap, struct i2c_msg msgs[], int num)
+@@ -623,12 +626,12 @@ i2c_dw_xfer(struct i2c_adapter *adap, struct i2c_msg msgs[], int num)
  	i2c_dw_xfer_init(dev);
  
  	/* Wait for tx to complete */
 -	if (!wait_for_completion_timeout(&dev->cmd_complete, adap->timeout)) {
-+	if (i2c_dw_wait_transfer(dev, adap->timeout)) {
++	ret = i2c_dw_wait_transfer(dev);
++	if (ret) {
  		dev_err(dev->dev, "controller timed out\n");
  		/* i2c_dw_init implicitly disables the adapter */
  		i2c_recover_bus(&dev->adapter);
-@@ -707,7 +737,12 @@ static u32 i2c_dw_read_clear_intrbits(struct dw_i2c_dev *dev)
+ 		i2c_dw_init_master(dev);
+-		ret = -ETIMEDOUT;
+ 		goto done;
+ 	}
+ 
+@@ -700,7 +703,12 @@ static u32 i2c_dw_read_clear_intrbits(struct dw_i2c_dev *dev)
  	 *
  	 * The raw version might be useful for debugging purposes.
  	 */
@@ -135,6 +123,105 @@ index ede15a5a1..ff1127971 100644
  
  	/*
  	 * Do not use the IC_CLR_INTR register to clear interrupts, or
+@@ -739,28 +747,8 @@ static u32 i2c_dw_read_clear_intrbits(struct dw_i2c_dev *dev)
+ 	return stat;
+ }
+ 
+-/*
+- * Interrupt service routine. This gets called whenever an I2C master interrupt
+- * occurs.
+- */
+-static int i2c_dw_irq_handler_master(struct dw_i2c_dev *dev)
++static void i2c_dw_process_transfer(struct dw_i2c_dev *dev, unsigned int stat)
+ {
+-	u32 stat;
+-
+-	stat = i2c_dw_read_clear_intrbits(dev);
+-
+-	if (!(dev->status & STATUS_ACTIVE)) {
+-		/*
+-		 * Unexpected interrupt in driver point of view. State
+-		 * variables are either unset or stale so acknowledge and
+-		 * disable interrupts for suppressing further interrupts if
+-		 * interrupt really came from this HW (E.g. firmware has left
+-		 * the HW active).
+-		 */
+-		__i2c_dw_write_intr_mask(dev, 0);
+-		return 0;
+-	}
+-
+ 	if (stat & DW_IC_INTR_TX_ABRT) {
+ 		dev->cmd_err |= DW_IC_ERR_TX_ABRT;
+ 		dev->status = STATUS_IDLE;
+@@ -794,10 +782,12 @@ static int i2c_dw_irq_handler_master(struct dw_i2c_dev *dev)
+ 		__i2c_dw_write_intr_mask(dev, 0);
+ 		__i2c_dw_write_intr_mask(dev, stat);
+ 	}
+-
+-	return 0;
+ }
+ 
++/*
++ * Interrupt service routine. This gets called whenever an I2C master interrupt
++ * occurs.
++ */
+ static irqreturn_t i2c_dw_isr(int this_irq, void *dev_id)
+ {
+ 	struct dw_i2c_dev *dev = dev_id;
+@@ -809,11 +799,52 @@ static irqreturn_t i2c_dw_isr(int this_irq, void *dev_id)
+ 	if (!enabled || !(stat & ~DW_IC_INTR_ACTIVITY))
+ 		return IRQ_NONE;
+ 
+-	i2c_dw_irq_handler_master(dev);
++	stat = i2c_dw_read_clear_intrbits(dev);
++
++	if (!(dev->status & STATUS_ACTIVE)) {
++		/*
++		 * Unexpected interrupt in driver point of view. State
++		 * variables are either unset or stale so acknowledge and
++		 * disable interrupts for suppressing further interrupts if
++		 * interrupt really came from this HW (E.g. firmware has left
++		 * the HW active).
++		 */
++		__i2c_dw_write_intr_mask(dev, 0);
++		return IRQ_HANDLED;
++	}
++
++	i2c_dw_process_transfer(dev, stat);
+ 
+ 	return IRQ_HANDLED;
+ }
+ 
++static int i2c_dw_wait_transfer(struct dw_i2c_dev *dev)
++{
++	unsigned long timeout = dev->adapter.timeout;
++	unsigned int stat;
++	int ret;
++
++	if (!(dev->flags & ACCESS_POLLING)) {
++		ret = wait_for_completion_timeout(&dev->cmd_complete, timeout);
++	} else {
++		timeout += jiffies;
++		do {
++			ret = try_wait_for_completion(&dev->cmd_complete);
++			if (ret)
++				break;
++
++			stat = i2c_dw_read_clear_intrbits(dev);
++			if (stat)
++				i2c_dw_process_transfer(dev, stat);
++			else
++				/* Try to save some power */
++				usleep_range(3, 25);
++		} while (time_before(jiffies, timeout));
++	}
++
++	return ret ? 0 : -ETIMEDOUT;
++}
++
+ void i2c_dw_configure_master(struct dw_i2c_dev *dev)
+ {
+ 	struct i2c_timings *t = &dev->timings;
 -- 
 2.50.1
 

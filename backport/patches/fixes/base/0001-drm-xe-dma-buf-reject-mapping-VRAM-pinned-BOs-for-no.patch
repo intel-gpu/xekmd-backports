@@ -1,0 +1,73 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Matthew Auld <matthew.auld@intel.com>
+Date: Thu, 17 Dec 2026 15:49:36 +0000
+Subject: [PATCH] drm/xe/dma-buf: reject mapping VRAM-pinned BOs for non-p2p
+ importers
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+If a BO with VRAM and system placements is pinned in VRAM (for example
+for scanout or by a P2P importer), a dynamic non-P2P importer passes
+xe_dma_buf_attach() because xe_bo_can_migrate(bo, XE_PL_TT) is true. In
+xe_dma_buf_map(), the !xe_bo_is_pinned(bo) guard skips migration and
+falls through to xe_ttm_vram_mgr_alloc_sgt(), returning a PCIe P2P BAR
+sg_table to an importer that does not support P2P DMA.
+
+Drop the !xe_bo_is_pinned(bo) guard in xe_dma_buf_map():
+xe_bo_migrate_tt_sticky() already returns 0 when the BO is pinned in
+XE_PL_TT and -EBUSY when pinned in VRAM, while xe_bo_validate() already
+returns 0 early for pinned BOs.
+
+Fixes: dd08ebf6c352 ("drm/xe: Introduce a new DRM driver for Intel GPUs")
+Cc: stable@vger.kernel.org # v6.12+
+Cc: Thomas Hellström <thomas.hellstrom@linux.intel.com>
+Cc: Matthew Brost <matthew.brost@intel.com>
+Reviewed-by: Matthew Brost <matthew.brost@intel.com>
+Link: https://patch.msgid.link/20261217-drm-tip-v3-5-dba2e94b3d37@intel.com
+Signed-off-by: Matthew Auld <matthew.auld@intel.com>
+(cherry-picked from commit e0ebba887110c13cde9187d9f6b2c5bbeb637c4f drm-xe-next)
+Signed-off-by: SYS SEOS AUTOBACKPORT <sys_seos_autobackport@intel.com>
+---
+ drivers/gpu/drm/xe/xe_dma_buf.c | 18 ++++++++----------
+ 1 file changed, 8 insertions(+), 10 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_dma_buf.c b/drivers/gpu/drm/xe/xe_dma_buf.c
+index 3bae5f2ec740f..545df802cf380 100644
+--- a/drivers/gpu/drm/xe/xe_dma_buf.c
++++ b/drivers/gpu/drm/xe/xe_dma_buf.c
+@@ -118,7 +118,7 @@ static struct sg_table *xe_dma_buf_map(struct dma_buf_attachment *attach,
+ 	struct xe_bo *bo = gem_to_xe_bo(obj);
+ 	struct drm_exec *exec = XE_VALIDATION_UNSUPPORTED;
+ 	struct sg_table *sgt;
+-	int r = 0;
++	int r;
+ 
+ 	if (xe_bo_is_purged(bo))
+ 		return ERR_PTR(-ENOENT);
+@@ -126,15 +126,13 @@ static struct sg_table *xe_dma_buf_map(struct dma_buf_attachment *attach,
+ 	if (!attach->peer2peer && !xe_bo_can_migrate(bo, XE_PL_TT))
+ 		return ERR_PTR(-EOPNOTSUPP);
+ 
+-	if (!xe_bo_is_pinned(bo)) {
+-		if (!attach->peer2peer)
+-			r = xe_bo_migrate_tt_sticky(bo, XE_BO_STICKY_TT_DMABUF,
+-						    NULL, exec);
+-		else
+-			r = xe_bo_validate(bo, NULL, false, exec);
+-		if (r)
+-			return ERR_PTR(r);
+-	}
++	if (!attach->peer2peer)
++		r = xe_bo_migrate_tt_sticky(bo, XE_BO_STICKY_TT_DMABUF,
++					    NULL, exec);
++	else
++		r = xe_bo_validate(bo, NULL, false, exec);
++	if (r)
++		return ERR_PTR(r);
+ 
+ 	switch (bo->ttm.resource->mem_type) {
+ 	case XE_PL_TT:
+-- 
+2.43.0
+

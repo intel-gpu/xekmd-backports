@@ -1,0 +1,63 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Matthew Auld <matthew.auld@intel.com>
+Date: Thu, 17 Dec 2026 15:49:32 +0000
+Subject: [PATCH] drm/xe/bo: check placement before early return in
+ xe_bo_migrate()
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+xe_bo_migrate() returns 0 early when bo->ttm.resource->mem_type already
+matches mem_type before calling xe_bo_can_migrate(). When a VRAM-only
+user BO is evicted to XE_PL_TT under VRAM pressure, a subsequent
+DRM_XE_VM_BIND_OP_PREFETCH to XE_PL_TT succeeds instead of returning
+-EINVAL and binds live GPU PTEs to the evicted system memory pages. On
+an LR / fault-mode VM, where exec does not re-validate BOs, the GPU can
+then access the VRAM-only BO directly in system memory without restoring
+it to VRAM (or restoring backed-up FlatCCS metadata on platforms where
+xe_bo_needs_ccs_pages() is true).
+
+Validate that mem_type is an allowed placement before the early return,
+while preserving the early 0 return for already-resident ttm_bo_type_sg
+BOs (whose xe_bo_can_migrate() returns false) and keeping the mem_type
+check ahead of xe_bo_is_pinned().
+
+Fixes: dd08ebf6c352 ("drm/xe: Introduce a new DRM driver for Intel GPUs")
+Cc: stable@vger.kernel.org # v6.12+
+Cc: Thomas Hellström <thomas.hellstrom@linux.intel.com>
+Cc: Matthew Brost <matthew.brost@intel.com>
+Reviewed-by: Matthew Brost <matthew.brost@intel.com>
+Reviewed-by: Thomas Hellström <thomas.hellstrom@linux.intel.com>
+Link: https://patch.msgid.link/20261217-drm-tip-v3-1-dba2e94b3d37@intel.com
+Signed-off-by: Matthew Auld <matthew.auld@intel.com>
+(cherry-picked from commit 246c23b14cbe235972cd0877332b80e96e6a4891 drm-xe-next)
+Signed-off-by: SYS SEOS AUTOBACKPORT <sys_seos_autobackport@intel.com>
+---
+ drivers/gpu/drm/xe/xe_bo.c | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_bo.c b/drivers/gpu/drm/xe/xe_bo.c
+index b81b9c3c6227e..f5db8ffe0b2cb 100644
+--- a/drivers/gpu/drm/xe/xe_bo.c
++++ b/drivers/gpu/drm/xe/xe_bo.c
+@@ -4031,13 +4031,16 @@ int xe_bo_migrate(struct xe_bo *bo, u32 mem_type, struct ttm_operation_ctx *tctx
+ 	xe_bo_assert_held(bo);
+ 	tctx = tctx ? tctx : &ctx;
+ 
++	if (bo->ttm.type != ttm_bo_type_sg && !xe_bo_can_migrate(bo, mem_type))
++		return -EINVAL;
++
+ 	if (bo->ttm.resource->mem_type == mem_type)
+ 		return 0;
+ 
+ 	if (xe_bo_is_pinned(bo))
+ 		return -EBUSY;
+ 
+-	if (!xe_bo_can_migrate(bo, mem_type))
++	if (bo->ttm.type == ttm_bo_type_sg)
+ 		return -EINVAL;
+ 
+ 	xe_place_from_ttm_type(mem_type, &requested);
+-- 
+2.43.0
+

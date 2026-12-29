@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Matthew Auld <matthew.auld@intel.com>
+Date: Thu, 17 Dec 2026 15:49:37 +0000
+Subject: [PATCH] drm/xe/vm: fix off-by-one in prefetch region assert
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+region is used as an index into region_to_mem_type[], so
+op_lock_and_prep() should assert region < ARRAY_SIZE(region_to_mem_type)
+rather than <=.
+
+Fixes: 0a34c12449de ("drm/xe: Move migrate to prefetch to op_lock_and_prep function")
+Cc: Thomas Hellström <thomas.hellstrom@linux.intel.com>
+Cc: Matthew Brost <matthew.brost@intel.com>
+Reviewed-by: Matthew Brost <matthew.brost@intel.com>
+Link: https://patch.msgid.link/20261217-drm-tip-v3-6-dba2e94b3d37@intel.com
+Signed-off-by: Matthew Auld <matthew.auld@intel.com>
+(cherry-picked from commit a0bed7395a7451b73732933f3a0f583ac6ff5994 drm-xe-next)
+Signed-off-by: SYS SEOS AUTOBACKPORT <sys_seos_autobackport@intel.com>
+---
+ drivers/gpu/drm/xe/xe_vm.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_vm.c b/drivers/gpu/drm/xe/xe_vm.c
+index 540c4feb5218e..cde5cae1bf810 100644
+--- a/drivers/gpu/drm/xe/xe_vm.c
++++ b/drivers/gpu/drm/xe/xe_vm.c
+@@ -3772,7 +3772,7 @@ static int op_lock_and_prep(struct drm_exec *exec, struct xe_vm *vm,
+ 		if (!xe_vma_is_cpu_addr_mirror(vma)) {
+ 			region = op->prefetch.region;
+ 			xe_assert(vm->xe, region == DRM_XE_CONSULT_MEM_ADVISE_PREF_LOC ||
+-				  region <= ARRAY_SIZE(region_to_mem_type));
++				  region < ARRAY_SIZE(region_to_mem_type));
+ 		}
+ 
+ 		/*
+-- 
+2.43.0
+

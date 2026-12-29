@@ -1,0 +1,120 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Varun Gupta <varun.gupta@intel.com>
+Date: Wed, 23 Dec 2026 12:22:30 +0530
+Subject: [PATCH] drm/xe/svm: Avoid drm_pagemap_put() on xe_pagemap_create()
+ failure
+
+When xe_pagemap_create() fails after drm_pagemap_init(), the error path
+releases any acquired resources and then calls drm_pagemap_put(), which
+invokes xe_pagemap_destroy_work() and attempts to unmap pages, release
+the memory region, and release the owner again, triggering devres
+warnings and a duplicate owner release.
+
+Move drm_pagemap_init() after devm_memremap_pages() so failure paths
+unwind directly without calling drm_pagemap_put(). Since dpagemap.drm
+is not yet set during drm_pagemap_acquire_owner(), store the xe device
+in struct xe_pagemap and use it in xe_peer_to_dev() instead.
+
+v2: Move drm_pagemap_init() after devm_memremap_pages() instead of
+    special-casing xe_pagemap_destroy_work() (Himal).
+v3: Use xpagemap->xe in xe_peer_to_dev(); vr may be freed before
+    destroy_wq is drained. (Sashiko)
+
+Suggested-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Fixes: 8a52f4d9b1ef ("drm/xe: Use the drm_pagemap cache and shrinker")
+Cc: stable@vger.kernel.org
+Signed-off-by: Varun Gupta <varun.gupta@intel.com>
+Reviewed-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Reviewed-by: Matthew Brost <matthew.brost@intel.com>
+Link: https://patch.msgid.link/20261223065230.579895-2-varun.gupta@intel.com
+Signed-off-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+(cherry-picked from commit f6243e73b7fab111e9ab4e0c91c9919a55b97097 drm-xe-next)
+Signed-off-by: SYS SEOS AUTOBACKPORT <sys_seos_autobackport@intel.com>
+---
+ drivers/gpu/drm/xe/xe_svm.c | 22 +++++++++++-----------
+ drivers/gpu/drm/xe/xe_svm.h |  2 ++
+ 2 files changed, 13 insertions(+), 11 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_svm.c b/drivers/gpu/drm/xe/xe_svm.c
+index 5f02b7aa3c474..23c7b8a5920bd 100644
+--- a/drivers/gpu/drm/xe/xe_svm.c
++++ b/drivers/gpu/drm/xe/xe_svm.c
+@@ -880,7 +880,7 @@ static void xe_svm_put_pagemaps(struct xe_vm *vm)
+ static struct device *xe_peer_to_dev(struct drm_pagemap_peer *peer)
+ {
+ 	if (peer->private == XE_PEER_PAGEMAP)
+-		return container_of(peer, struct xe_pagemap, peer)->dpagemap.drm->dev;
++		return container_of(peer, struct xe_pagemap, peer)->xe->drm.dev;
+ 
+ 	return container_of(peer, struct xe_vm, svm.peer)->xe->drm.dev;
+ }
+@@ -1932,17 +1932,14 @@ static struct xe_pagemap *xe_pagemap_create(struct xe_device *xe, struct xe_vram
+ 	dpagemap = &xpagemap->dpagemap;
+ 	INIT_WORK(&xpagemap->destroy_work, xe_pagemap_destroy_work);
+ 	xpagemap->vr = vr;
++	xpagemap->xe = xe;
+ 	xpagemap->peer.private = XE_PEER_PAGEMAP;
+ 
+-	err = drm_pagemap_init(dpagemap, pagemap, &xe->drm, &xe_drm_pagemap_ops);
+-	if (err)
+-		goto out_no_dpagemap;
+-
+ 	res = devm_request_free_mem_region(dev, &iomem_resource,
+ 					   vr->usable_size);
+ 	if (IS_ERR(res)) {
+ 		err = PTR_ERR(res);
+-		goto out_err;
++		goto out_free;
+ 	}
+ 
+ 	err = drm_pagemap_acquire_owner(&xpagemap->peer, &xe_owner_list,
+@@ -1961,18 +1958,21 @@ static struct xe_pagemap *xe_pagemap_create(struct xe_device *xe, struct xe_vram
+ 		err = PTR_ERR(addr);
+ 		goto out_no_pages;
+ 	}
++
++	err = drm_pagemap_init(dpagemap, pagemap, &xe->drm, &xe_drm_pagemap_ops);
++	if (err)
++		goto out_no_dpagemap;
++
+ 	xpagemap->hpa_base = res->start;
+ 	return xpagemap;
+ 
++out_no_dpagemap:
++	devm_memunmap_pages(dev, pagemap);
+ out_no_pages:
+ 	drm_pagemap_release_owner(&xpagemap->peer);
+ out_no_owner:
+ 	devm_release_mem_region(dev, res->start, res->end - res->start + 1);
+-out_err:
+-	drm_pagemap_put(dpagemap);
+-	return ERR_PTR(err);
+-
+-out_no_dpagemap:
++out_free:
+ 	kfree(xpagemap);
+ 	return ERR_PTR(err);
+ }
+diff --git a/drivers/gpu/drm/xe/xe_svm.h b/drivers/gpu/drm/xe/xe_svm.h
+index b5903e31d0985..594c23e92d583 100644
+--- a/drivers/gpu/drm/xe/xe_svm.h
++++ b/drivers/gpu/drm/xe/xe_svm.h
+@@ -80,6 +80,7 @@ static inline void xe_svm_range_put(struct xe_svm_range *range)
+  * @peer: Used for pagemap owner computation.
+  * @hpa_base: The host physical address base for the managemd memory.
+  * @vr: Backpointer to the xe_vram region.
++ * @xe: Backpointer to the xe device.
+  */
+ struct xe_pagemap {
+ 	struct dev_pagemap pagemap;
+@@ -88,6 +89,7 @@ struct xe_pagemap {
+ 	struct drm_pagemap_peer peer;
+ 	resource_size_t hpa_base;
+ 	struct xe_vram_region *vr;
++	struct xe_device *xe;
+ };
+ 
+ /**
+-- 
+2.43.0
+

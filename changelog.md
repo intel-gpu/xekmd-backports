@@ -40,6 +40,8 @@ This format provides direct traceability to the Xe KMD Backport and OOT-backport
 
 | Release version | Source | SHA | Commit header |
 |---|---|---|---|
+| `xebr_v7.3.38_261118.24` | | | |
+| | oot-backport/main | [`912a13e62`](<https://github.com/intel-gpu/xekmd-backports/commit/912a13e62f1871c1222c1aeacca5a59cb54f3324>) | autotools: Add identifier check for RHEL 10.2 |
 | `xebr_v7.3.38_261118.23` | | | |
 | | ML v1 | [Patchwork](<https://patchwork.freedesktop.org/patch/783311/?series=182407&rev=1>) | &#91;TEMP&#93; drm/xe/engine: Use WB MOCS-index on reads for UMD-accessible COPY engines |
 | | linux-next | [`d9b01b2d8`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=d9b01b2d88eb92dc79acc3777189f8f7d0508bac>) | drm/xe/cri: Add new PCI ID |

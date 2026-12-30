@@ -5,7 +5,8 @@ dnl # parent-regmap quirk for "intel,xe-i2c").
 dnl #
 dnl # Support is detected as either:
 dnl #   (a) mainline kernels v6.17+, which carry the feature natively, OR
-dnl #   (b) backported (pre-v6.17) kernels that export
+dnl #   (b) RHEL 10.2 kernels, identified by RHEL_RELEASE_CODE, OR
+dnl #   (c) backported (pre-v6.17) kernels that export
 dnl #       __i2c_dw_read_intr_mask(), which is used as a feature marker
 dnl #       indicating that the Intel Xe DesignWare I2C backport is present.
 dnl #
@@ -33,7 +34,19 @@ AC_DEFUN([AC_XE_I2C_SUPPORTED], [
 			#endif
 		], [], [xe_i2c_ok=yes], [])
 
-		dnl (b) backported kernels export our dummy symbol; check Module.symvers
+		dnl (b) RHEL 10.2 carries the required DesignWare changes
+		if test "x$xe_i2c_ok" != "xyes"; then
+			AC_KERNEL_TRY_COMPILE([
+				#include <linux/version.h>
+				#if !defined(RHEL_RELEASE_CODE) || !defined(RHEL_RELEASE_VERSION)
+				#error not a RHEL kernel
+				#elif RHEL_RELEASE_CODE < RHEL_RELEASE_VERSION(10, 2)
+				#error RHEL version is older than 10.2
+				#endif
+			], [], [xe_i2c_ok=yes], [])
+		fi
+
+		dnl (c) backported kernels export our dummy symbol; check Module.symvers
 		dnl     only (empty file list = no source-grep fallback, no kernel source
 		dnl     needed on the target).
 		if test "x$xe_i2c_ok" != "xyes"; then

@@ -145,7 +145,7 @@ static inline void follow_pfnmap_end(struct follow_pfnmap_args *args)
 #endif
 #endif
 
-#ifdef BPM_NUM_PAGES_CONTIGUOUS_NOT_PRESENT
+#ifdef BPM_MEMDESC_FLAGS_T_NOT_PRESENT
 #ifdef SECTION_IN_PAGE_FLAGS
 static inline unsigned long memdesc_section(memdesc_flags_t mdf)
 {
@@ -157,7 +157,7 @@ static inline unsigned long memdesc_section(memdesc_flags_t mdf)
 	return 0;
 }
 #endif /* SECTION_IN_PAGE_FLAGS */
-#endif /* BPM_NUM_PAGES_CONTIGUOUS_NOT_PRESENT */
+#endif /* BPM_MEMDESC_FLAGS_T_NOT_PRESENT */
 
 #ifdef BPM_IS_DEVICE_COHERENT_PAGE_NOT_PRESENT
 static inline bool is_device_coherent_page(const struct page *page)

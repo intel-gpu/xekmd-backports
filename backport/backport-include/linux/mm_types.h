@@ -11,7 +11,7 @@
   #endif
 #endif /* EMPTY_VMA_FLAGS */
 
-#ifdef BPM_NUM_PAGES_CONTIGUOUS_NOT_PRESENT
+#ifdef BPM_MEMDESC_FLAGS_T_NOT_PRESENT
 typedef struct {
 	unsigned long f;
 } memdesc_flags_t;

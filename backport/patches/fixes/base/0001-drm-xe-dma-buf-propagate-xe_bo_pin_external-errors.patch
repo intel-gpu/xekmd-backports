@@ -1,0 +1,51 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Matthew Auld <matthew.auld@intel.com>
+Date: Thu, 17 Dec 2026 15:49:35 +0000
+Subject: [PATCH] drm/xe/dma-buf: propagate xe_bo_pin_external() errors
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+When all attachments are P2P (allow_vram is true), xe_dma_buf_pin()
+calls xe_bo_pin_external() with in_place=false, which invokes
+xe_bo_validate() on the first pin. That validation is interruptible and
+allocates memory, so it can fail with -EINTR, -ERESTARTSYS, or -ENOMEM
+and return without pinning the BO.
+
+xe_dma_buf_pin() currently only asserts !ret and unconditionally returns
+0, triggering the assertion on debug builds or reporting success on an
+unpinned BO on release builds. Return the error from
+xe_bo_pin_external() directly.
+
+Fixes: df636bf28366 ("drm/xe/dma-buf: Allow pinning of p2p dma-buf")
+Cc: stable@vger.kernel.org # v6.19+
+Cc: Thomas Hellström <thomas.hellstrom@linux.intel.com>
+Cc: Matthew Brost <matthew.brost@intel.com>
+Reviewed-by: Matthew Brost <matthew.brost@intel.com>
+Link: https://patch.msgid.link/20261217-drm-tip-v3-4-dba2e94b3d37@intel.com
+Signed-off-by: Matthew Auld <matthew.auld@intel.com>
+(cherry-picked from commit 84eadbbb2f52cf6983f049f6a84f4f5bedd32664 drm-xe-next)
+Signed-off-by: SYS SEOS AUTOBACKPORT <sys_seos_autobackport@intel.com>
+---
+ drivers/gpu/drm/xe/xe_dma_buf.c | 5 +----
+ 1 file changed, 1 insertion(+), 4 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_dma_buf.c b/drivers/gpu/drm/xe/xe_dma_buf.c
+index 3430a35bbe66f..3bae5f2ec740f 100644
+--- a/drivers/gpu/drm/xe/xe_dma_buf.c
++++ b/drivers/gpu/drm/xe/xe_dma_buf.c
+@@ -99,10 +99,7 @@ static int xe_dma_buf_pin(struct dma_buf_attachment *attach)
+ 		}
+ 	}
+ 
+-	ret = xe_bo_pin_external(bo, !allow_vram, exec);
+-	xe_assert(xe, !ret);
+-
+-	return 0;
++	return xe_bo_pin_external(bo, !allow_vram, exec);
+ }
+ 
+ static void xe_dma_buf_unpin(struct dma_buf_attachment *attach)
+-- 
+2.43.0
+

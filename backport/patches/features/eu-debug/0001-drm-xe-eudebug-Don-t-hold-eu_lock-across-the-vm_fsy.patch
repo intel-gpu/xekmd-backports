@@ -1,0 +1,91 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Sanjay Yadav <sanjay.kumar.yadav@intel.com>
+Date: Tue, 22 Dec 2026 10:38:49 +0530
+Subject: [PATCH] drm/xe/eudebug: Don't hold eu_lock across the vm_fsync RCU
+ flush
+
+engine_rcu_flush() holds d->eu_lock while it polls RCU_ASYNC_FLUSH,
+for up to the VM_OPEN timeout. The flush can't complete while EU
+memory accesses still wait for page fault replies. The page fault
+worker needs eu_lock in xe_eudebug_pagefault_set_private() before it
+can send those replies, so neither side makes progress until the
+flush times out.
+
+When ~2000 threads fault at once with a debugger attached, every
+vm_fsync takes 5 s and returns -ETIMEDOUT. The debugger can't read the
+state save area after SYNC_HOST and reports no stopped threads. A
+sysrq-w dump shows the fsync task in xe_mmio_wait32() and the page
+fault worker blocked on eu_lock.
+
+eu_lock is used here only to keep two flushes from running at once.
+Use a dedicated flush_lock for that, so the page fault worker no
+longer waits on the flush.
+
+Reviewed-by: Maciej Patelczyk <maciej.patelczyk@intel.com>
+Signed-off-by: Sanjay Yadav <sanjay.kumar.yadav@intel.com>
+(backported from commit fb3bb030007bf2c22c4d6a89842c331a863354ea drm-tip-eudebug)
+---
+ drivers/gpu/drm/xe/prelim/xe_eudebug.c       | 11 ++++++++---
+ drivers/gpu/drm/xe/prelim/xe_eudebug_types.h |  3 +++
+ 2 files changed, 11 insertions(+), 3 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/prelim/xe_eudebug.c b/drivers/gpu/drm/xe/prelim/xe_eudebug.c
+index ff33df11f..c7f809cd5 100644
+--- a/drivers/gpu/drm/xe/prelim/xe_eudebug.c
++++ b/drivers/gpu/drm/xe/prelim/xe_eudebug.c
+@@ -240,6 +240,7 @@ static void xe_eudebug_free(struct kref *ref)
+ 	prelim_xe_eudebug_pagefault_fini(d);
+ 	xe_eudebug_destroy_resources(d);
+ 	mutex_destroy(&d->pf.lock);
++	mutex_destroy(&d->flush_lock);
+ 	put_task_struct(d->target_task);
+ 
+ 	xe_eudebug_assert(d, !kfifo_len(&d->events.fifo));
+@@ -2364,6 +2365,7 @@ xe_eudebug_connect(struct xe_device *xe,
+ 	kref_init(&d->ref);
+ 	spin_lock_init(&d->connection.lock);
+ 	mutex_init(&d->eu_lock);
++	mutex_init(&d->flush_lock);
+ 
+ 	INIT_LIST_HEAD(&d->pf.pagefaults);
+ 	INIT_LIST_HEAD(&d->stopped_queues);
+@@ -4199,8 +4201,11 @@ static int engine_rcu_flush(struct xe_eudebug *d,
+ 	if (!fw_ref)
+ 		return -ETIMEDOUT;
+ 
+-	/* Prevent concurrent flushes */
+-	mutex_lock(&d->eu_lock);
++	/*
++	 * Prevent concurrent flushes. Not eu_lock: the flush can wait on
++	 * EU faults that the pagefault worker needs eu_lock to answer.
++	 */
++	mutex_lock(&d->flush_lock);
+ 	psmi_ctrl = xe_mmio_read32(&gt->mmio, psmi_addr);
+ 	if (!(psmi_ctrl & IDLE_MSG_DISABLE))
+ 		xe_mmio_write32(&gt->mmio, psmi_addr, REG_MASKED_FIELD_ENABLE(IDLE_MSG_DISABLE));
+@@ -4221,7 +4226,7 @@ static int engine_rcu_flush(struct xe_eudebug *d,
+ 	if (!(psmi_ctrl & IDLE_MSG_DISABLE))
+ 		xe_mmio_write32(&gt->mmio, psmi_addr, REG_MASKED_FIELD_DISABLE(IDLE_MSG_DISABLE));
+ 
+-	mutex_unlock(&d->eu_lock);
++	mutex_unlock(&d->flush_lock);
+ 	xe_force_wake_put(gt_to_fw(gt), fw_ref);
+ 
+ 	return ret;
+diff --git a/drivers/gpu/drm/xe/prelim/xe_eudebug_types.h b/drivers/gpu/drm/xe/prelim/xe_eudebug_types.h
+index aca420b46..c653d317c 100644
+--- a/drivers/gpu/drm/xe/prelim/xe_eudebug_types.h
++++ b/drivers/gpu/drm/xe/prelim/xe_eudebug_types.h
+@@ -152,6 +152,9 @@ struct xe_eudebug {
+ 	/** @eu_lock: guards operations on eus (eu thread control and attention) */
+ 	struct mutex eu_lock;
+ 
++	/** @flush_lock: serializes vm_fsync RCU flushes, must not nest with @eu_lock */
++	struct mutex flush_lock;
++
+ 	/** @events: kfifo queue of to-be-delivered events */
+ 	struct {
+ 		/** @events.lock: guards access to fifo */
+-- 
+2.56.1
+

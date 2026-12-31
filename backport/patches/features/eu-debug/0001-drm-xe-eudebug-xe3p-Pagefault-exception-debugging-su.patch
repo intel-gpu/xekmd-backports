@@ -49,7 +49,7 @@ Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
  7 files changed, 28 insertions(+), 7 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/regs/xe_lrc_layout.h b/drivers/gpu/drm/xe/regs/xe_lrc_layout.h
-index a2795aa9f..629ba9311 100644
+index a2795aa9fd71..629ba9311877 100644
 --- a/drivers/gpu/drm/xe/regs/xe_lrc_layout.h
 +++ b/drivers/gpu/drm/xe/regs/xe_lrc_layout.h
 @@ -48,4 +48,6 @@
@@ -60,7 +60,7 @@ index a2795aa9f..629ba9311 100644
 +
  #endif
 diff --git a/drivers/gpu/drm/xe/xe_eudebug_pagefault.c b/drivers/gpu/drm/xe/xe_eudebug_pagefault.c
-index 4a2b68fc6..06bfa2dd2 100644
+index 4a2b68fc6824..06bfa2dd20ef 100644
 --- a/drivers/gpu/drm/xe/xe_eudebug_pagefault.c
 +++ b/drivers/gpu/drm/xe/xe_eudebug_pagefault.c
 @@ -278,6 +278,9 @@ xe_eudebug_pagefault_start(struct xe_vm *vm, struct xe_vma *vma,
@@ -74,10 +74,10 @@ index 4a2b68fc6..06bfa2dd2 100644
  		return -EOPNOTSUPP;
  
 diff --git a/drivers/gpu/drm/xe/xe_exec_queue.c b/drivers/gpu/drm/xe/xe_exec_queue.c
-index 1c2ff3842..b8705369a 100644
+index bfb7e83d7148..2b5e1cf17752 100644
 --- a/drivers/gpu/drm/xe/xe_exec_queue.c
 +++ b/drivers/gpu/drm/xe/xe_exec_queue.c
-@@ -415,9 +415,13 @@ static int __xe_exec_queue_init(struct xe_exec_queue *q, u32 exec_queue_flags)
+@@ -417,9 +417,13 @@ static u32 xe_lrc_init_flags(struct xe_exec_queue *q, u32 exec_queue_flags)
  	if (q->flags & EXEC_QUEUE_FLAG_DISABLE_STATE_CACHE_PERF_FIX)
  		flags |= XE_LRC_DISABLE_STATE_CACHE_PERF_FIX;
  
@@ -92,9 +92,9 @@ index 1c2ff3842..b8705369a 100644
 +			flags |= XE_LRC_CREATE_SUP_TRANS_CATERR;
 +	}
  
- 	err = q->ops->init(q);
- 	if (err)
-@@ -1063,7 +1067,8 @@ static int exec_queue_set_state_cache_perf_fix(struct xe_device *xe, struct xe_e
+ 	return flags;
+ }
+@@ -1097,7 +1101,8 @@ static int exec_queue_set_state_cache_perf_fix(struct xe_device *xe, struct xe_e
  static int exec_queue_set_eudebug(struct xe_device *xe, struct xe_exec_queue *q,
  				  u64 value)
  {
@@ -104,7 +104,7 @@ index 1c2ff3842..b8705369a 100644
  	struct xe_guc *guc = &q->gt->uc.guc;
  
  	if (XE_IOCTL_DBG(xe, (q->class != XE_ENGINE_CLASS_RENDER &&
-@@ -1095,6 +1100,9 @@ static int exec_queue_set_eudebug(struct xe_device *xe, struct xe_exec_queue *q,
+@@ -1129,6 +1134,9 @@ static int exec_queue_set_eudebug(struct xe_device *xe, struct xe_exec_queue *q,
  	q->eudebug_flags = EXEC_QUEUE_EUDEBUG_FLAG_ENABLE;
  	q->sched_props.preempt_timeout_us = 0;
  
@@ -115,24 +115,24 @@ index 1c2ff3842..b8705369a 100644
  }
  
 diff --git a/drivers/gpu/drm/xe/xe_exec_queue_types.h b/drivers/gpu/drm/xe/xe_exec_queue_types.h
-index aa22611bd..e6d6db3d7 100644
+index 42291a62a893..12a6e9abe434 100644
 --- a/drivers/gpu/drm/xe/xe_exec_queue_types.h
 +++ b/drivers/gpu/drm/xe/xe_exec_queue_types.h
-@@ -161,7 +161,8 @@ struct xe_exec_queue {
+@@ -159,7 +159,8 @@ struct xe_exec_queue {
  	 * @eudebug_flags: immutable eudebug flags for this exec queue.
  	 * Set up with DRM_XE_EXEC_QUEUE_SET_PROPERTY_EUDEBUG.
  	 */
--#define EXEC_QUEUE_EUDEBUG_FLAG_ENABLE		BIT(0)
+-#define EXEC_QUEUE_EUDEBUG_FLAG_ENABLE	BIT(0)
 +#define EXEC_QUEUE_EUDEBUG_FLAG_ENABLE			BIT(0)
 +#define EXEC_QUEUE_EUDEBUG_FLAG_PAGEFAULT_ENABLE	BIT(1)
  	unsigned long eudebug_flags;
  
  	union {
 diff --git a/drivers/gpu/drm/xe/xe_lrc.c b/drivers/gpu/drm/xe/xe_lrc.c
-index 6619ac2d4..c03fcc422 100644
+index 3a38e5ebc519..290ba09a1c15 100644
 --- a/drivers/gpu/drm/xe/xe_lrc.c
 +++ b/drivers/gpu/drm/xe/xe_lrc.c
-@@ -1616,6 +1616,7 @@ static int xe_lrc_ctx_init(struct xe_lrc *lrc, struct xe_hw_engine *hwe, struct
+@@ -1656,6 +1656,7 @@ int xe_lrc_ctx_init(struct xe_lrc *lrc, struct xe_hw_engine *hwe, struct xe_vm *
  	if (lrc_to_xe(lrc)->info.has_64bit_timestamp)
  		xe_lrc_write_ctx_reg(lrc, CTX_TIMESTAMP_UDW, 0);
  
@@ -140,7 +140,7 @@ index 6619ac2d4..c03fcc422 100644
  	/*
  	 * Note: It's possible that this LRC may belong to an exec_queue that is
  	 * not part of a multi-queue group. That said, it doesn't hurt to set
-@@ -1628,8 +1629,11 @@ static int xe_lrc_ctx_init(struct xe_lrc *lrc, struct xe_hw_engine *hwe, struct
+@@ -1668,8 +1669,11 @@ int xe_lrc_ctx_init(struct xe_lrc *lrc, struct xe_hw_engine *hwe, struct xe_vm *
  		xe_lrc_write_ctx_reg(lrc, CTX_QUEUE_TIMESTAMP_UDW, 0);
  	}
  
@@ -155,7 +155,7 @@ index 6619ac2d4..c03fcc422 100644
  	if (GRAPHICS_VER(xe) >= 20 && hwe->class == XE_ENGINE_CLASS_RENDER)
  		xe_lrc_set_gpgpu_preemption_level(lrc, gt);
 diff --git a/drivers/gpu/drm/xe/xe_lrc.h b/drivers/gpu/drm/xe/xe_lrc.h
-index 7be5e3da8..b065f41a5 100644
+index d231d125371e..4b1e4efc7234 100644
 --- a/drivers/gpu/drm/xe/xe_lrc.h
 +++ b/drivers/gpu/drm/xe/xe_lrc.h
 @@ -60,6 +60,8 @@ struct xe_lrc_snapshot {
@@ -168,7 +168,7 @@ index 7be5e3da8..b065f41a5 100644
  struct xe_lrc *xe_lrc_create(struct xe_hw_engine *hwe, struct xe_vm *vm,
  			     void *replay_state, u32 ring_size, u16 msix_vec, u32 flags);
 diff --git a/include/uapi/drm/xe_drm.h b/include/uapi/drm/xe_drm.h
-index 3b8ee9b21..e2a08e3f4 100644
+index 3b8ee9b21eb7..e2a08e3f4e55 100644
 --- a/include/uapi/drm/xe_drm.h
 +++ b/include/uapi/drm/xe_drm.h
 @@ -1466,6 +1466,7 @@ struct drm_xe_exec_queue_create {

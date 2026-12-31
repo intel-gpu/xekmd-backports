@@ -36,7 +36,7 @@ Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
  6 files changed, 459 insertions(+), 4 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/xe_eudebug.c b/drivers/gpu/drm/xe/xe_eudebug.c
-index e6249fc0c..e8117eb41 100644
+index 16eb2c9d8e9d..370b35ec1745 100644
 --- a/drivers/gpu/drm/xe/xe_eudebug.c
 +++ b/drivers/gpu/drm/xe/xe_eudebug.c
 @@ -804,7 +804,7 @@ static struct xe_eudebug_event *
@@ -377,7 +377,7 @@ index e6249fc0c..e8117eb41 100644
  {
  	struct xe_exec_queue *q;
 diff --git a/drivers/gpu/drm/xe/xe_eudebug.h b/drivers/gpu/drm/xe/xe_eudebug.h
-index 98352a56f..9e5d01247 100644
+index 98352a56f630..9e5d012474df 100644
 --- a/drivers/gpu/drm/xe/xe_eudebug.h
 +++ b/drivers/gpu/drm/xe/xe_eudebug.h
 @@ -6,11 +6,14 @@
@@ -420,7 +420,7 @@ index 98352a56f..9e5d01247 100644
  
  #endif /* _XE_EUDEBUG_H_ */
 diff --git a/drivers/gpu/drm/xe/xe_eudebug_types.h b/drivers/gpu/drm/xe/xe_eudebug_types.h
-index 430615c4e..dd81b0650 100644
+index 430615c4effc..dd81b06501eb 100644
 --- a/drivers/gpu/drm/xe/xe_eudebug_types.h
 +++ b/drivers/gpu/drm/xe/xe_eudebug_types.h
 @@ -180,6 +180,11 @@ struct xe_eudebug_event {
@@ -477,19 +477,19 @@ index 430615c4e..dd81b0650 100644
 +
  #endif /* _XE_EUDEBUG_TYPES_H_ */
 diff --git a/drivers/gpu/drm/xe/xe_vm.c b/drivers/gpu/drm/xe/xe_vm.c
-index 4ec05aa22..94574a382 100644
+index cfa696b982ea..572caa571f23 100644
 --- a/drivers/gpu/drm/xe/xe_vm.c
 +++ b/drivers/gpu/drm/xe/xe_vm.c
-@@ -1743,6 +1743,8 @@ struct xe_vm *xe_vm_create(struct xe_device *xe, u32 flags, struct xe_file *xef)
- 	for_each_tile(tile, xe, id)
- 		xe_range_fence_tree_init(&vm->rftree[id]);
+@@ -1750,6 +1750,8 @@ struct xe_vm *xe_vm_create(struct xe_device *xe, u32 flags, struct xe_file *xef)
+ 	xe_vm_init_prove_locking(xe, vm);
+ 	xe_range_fence_tree_init(&vm->rftree);
  
 +	xe_eudebug_vm_init(vm);
 +
  	vm->pt_ops = &xelp_pt_ops;
  
  	/*
-@@ -2052,6 +2054,8 @@ static void vm_destroy_work_func(struct work_struct *w)
+@@ -2054,6 +2056,8 @@ static void vm_destroy_work_func(struct work_struct *w)
  	struct xe_tile *tile;
  	u8 id;
  
@@ -498,7 +498,7 @@ index 4ec05aa22..94574a382 100644
  	/* xe_vm_close_and_put was not called? */
  	xe_assert(xe, !vm->size);
  
-@@ -3699,7 +3703,7 @@ static void op_add_ufence(struct xe_vm *vm, struct xe_vma_op *op,
+@@ -3668,7 +3672,7 @@ static void op_add_ufence(struct xe_vm *vm, struct xe_vma_op *op,
  static void vm_bind_ioctl_ops_fini(struct xe_vm *vm, struct xe_vma_ops *vops,
  				   struct dma_fence *fence)
  {
@@ -507,7 +507,7 @@ index 4ec05aa22..94574a382 100644
  	struct xe_vma_op *op;
  	int i;
  
-@@ -3714,6 +3718,9 @@ static void vm_bind_ioctl_ops_fini(struct xe_vm *vm, struct xe_vma_ops *vops,
+@@ -3683,6 +3687,9 @@ static void vm_bind_ioctl_ops_fini(struct xe_vm *vm, struct xe_vma_ops *vops,
  			xe_vma_destroy(gpuva_to_vma(op->base.remap.unmap->va),
  				       fence);
  	}
@@ -517,7 +517,7 @@ index 4ec05aa22..94574a382 100644
  	if (ufence)
  		xe_sync_ufence_put(ufence);
  	if (fence) {
-@@ -4212,6 +4219,8 @@ int xe_vm_bind_ioctl(struct drm_device *dev, void *data, struct drm_file *file)
+@@ -4179,6 +4186,8 @@ int xe_vm_bind_ioctl(struct drm_device *dev, void *data, struct drm_file *file)
  		if (err)
  			goto unwind_ops;
  
@@ -526,7 +526,7 @@ index 4ec05aa22..94574a382 100644
  #ifdef TEST_VM_OPS_ERROR
  		if (flags & FORCE_OP_ERROR) {
  			vops.inject_error = true;
-@@ -4248,8 +4257,11 @@ int xe_vm_bind_ioctl(struct drm_device *dev, void *data, struct drm_file *file)
+@@ -4215,8 +4224,11 @@ int xe_vm_bind_ioctl(struct drm_device *dev, void *data, struct drm_file *file)
  		dma_fence_put(fence);
  
  unwind_ops:
@@ -540,7 +540,7 @@ index 4ec05aa22..94574a382 100644
  	for (i = args->num_binds - 1; i >= 0; --i)
  		if (ops[i])
 diff --git a/drivers/gpu/drm/xe/xe_vm_types.h b/drivers/gpu/drm/xe/xe_vm_types.h
-index 648031e64..3e36358dd 100644
+index fb9305124679..3f1c5d492df0 100644
 --- a/drivers/gpu/drm/xe/xe_vm_types.h
 +++ b/drivers/gpu/drm/xe/xe_vm_types.h
 @@ -423,6 +423,19 @@ struct xe_vm {
@@ -564,7 +564,7 @@ index 648031e64..3e36358dd 100644
  
  /** struct xe_vma_op_map - VMA map operation */
 diff --git a/include/uapi/drm/xe_drm_eudebug.h b/include/uapi/drm/xe_drm_eudebug.h
-index 3315aa887..505529bc1 100644
+index 3315aa8879e3..505529bc1140 100644
 --- a/include/uapi/drm/xe_drm_eudebug.h
 +++ b/include/uapi/drm/xe_drm_eudebug.h
 @@ -31,6 +31,8 @@ struct drm_xe_eudebug_event {

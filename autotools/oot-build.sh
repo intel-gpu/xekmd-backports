@@ -22,6 +22,7 @@ show_help() {
         echo "  $0 configure /path/to/kernel/headers # configure only"
         echo "  $0 compile /path/to/kernel/headers   # Use custom headers and compile"
         echo "  $0 compile /path/to/kernel/headers BUILD_CONFIG=disablevsec"
+        echo "  $0 compile /path/to/kernel/headers 'BUILD_CONFIG=disablevsec enable-xe-i2c'"
         echo "  $0 clean                             # Clean all build artifacts"
         echo "  $0 help                              # Show this help"
         echo ""
@@ -30,6 +31,7 @@ show_help() {
         echo "Build config variants (argument or environment variable), see 'make -C src help':"
         echo "  BUILD_CONFIG=disablevsec  - Skip DKMS PMT/VSEC modules, Xe uses base kernel PMT/VSEC"
         echo "                              (base kernel PMT/VSEC must match the Xe PMT/VSEC interface)"
+        echo "  BUILD_CONFIG=enable-xe-i2c - Enable Xe I2C when the kernel has the required DesignWare support"
 }
 
 # Pull BUILD_CONFIG=<variant> out of the positional arguments

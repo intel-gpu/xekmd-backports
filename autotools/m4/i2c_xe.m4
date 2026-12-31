@@ -54,6 +54,10 @@ AC_DEFUN([AC_XE_I2C_SUPPORTED], [
 				[xe_i2c_ok=yes], [])
 		fi
 
+		case " $BUILD_CONFIG " in
+			*" enable-xe-i2c "*) xe_i2c_ok=yes ;;
+		esac
+
 		if test "x$xe_i2c_ok" != "xyes"; then
 			AC_DEFINE(BPM_XE_I2C_NOT_SUPPORTED, 1,
 				[i2c-designware lacks Intel Xe polling/quirk; disable xe_i2c])

@@ -52,7 +52,7 @@ RELEASE_VERSION=$(DEV_TAG).$(BKPT_VER)
 DISTRO_SUFFIX=@DOLLAR_SIGN@(shell cat $(KLIB_BUILD)/include/generated/utsrelease.h 2>/dev/null | grep UTS_RELEASE | cut -d '"' -f2 | grep -oE 'el(9|10)_[0-9]+' | head -1)
 
 # Build config variant, e.g. BUILD_CONFIG=disablevsec; supported variants are defined in src/Makefile
-BUILD_CONFIG_ARG = @DOLLAR_SIGN@(if @DOLLAR_SIGN@(BUILD_CONFIG),-s @DOLLAR_SIGN@(BUILD_CONFIG))
+BUILD_CONFIG_ARG = @DOLLAR_SIGN@(if @DOLLAR_SIGN@(BUILD_CONFIG),-s "@DOLLAR_SIGN@(BUILD_CONFIG)")
 
 #------------------------------------------------------------------------------
 #
@@ -230,3 +230,5 @@ help:
 	@echo "    BUILD_CONFIG        - Build config variant (see 'make -C src help'), e.g.:"
 	@echo "                          disablevsec: skip DKMS PMT/VSEC modules, Xe uses base kernel PMT/VSEC"
 	@echo "                          (base kernel PMT/VSEC must match the Xe PMT/VSEC interface)"
+	@echo "                          enable-xe-i2c: enable Xe I2C when the kernel has the required DesignWare support"
+	@echo "                          combine options: BUILD_CONFIG='disablevsec enable-xe-i2c'"

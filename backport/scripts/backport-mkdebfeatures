@@ -1,0 +1,118 @@
+#!/bin/sh
+#
+# Output debconf files for install-time feature toggles of the debian dkms package
+#
+
+PKG_NAME="intel-xe"
+FILE_TYPE=""
+FEATURES_CONF="/etc/dkms/xe-features.conf"
+
+helpFunction()
+{
+	echo ""
+	echo "Usage: $0 -n packagename -f templates|config|postinst|postrm"
+	echo -e "\t-n packagename"
+	echo -e "\t-f debian file to generate"
+	exit 1
+}
+
+while getopts "n:f:" opt
+do
+	case "$opt" in
+		n ) PKG_NAME="$OPTARG" ;;
+		f ) FILE_TYPE="$OPTARG" ;;
+		? ) helpFunction ;;
+	esac
+done
+
+case "$FILE_TYPE" in
+templates)
+sed -e 's/^\t*//' <<EOF
+	Template: $PKG_NAME/xe-i2c
+	Type: select
+	Choices: auto, yes, no
+	Default: auto
+	Description: Build Xe I2C (xe_i2c / AMC) support?
+	 auto - enable only if the kernel's i2c-designware driver has the Intel Xe
+	        support (v6.17+, RHEL 10.2, or a kernel with the Xe backport).
+	 yes  - always enable.
+	 no   - always disable.
+	 .
+	 Forcing "yes" on a kernel without the Xe i2c-designware support makes the
+	 i2c probe fail with "IRQ index 0 not found".
+	 .
+	 The choice is stored in $FEATURES_CONF. Run
+	 "dpkg-reconfigure $PKG_NAME" to change it later.
+EOF
+;;
+config)
+sed -e 's/^\t*//' <<EOF
+	#!/bin/sh
+	set -e
+	. /usr/share/debconf/confmodule
+
+	# An existing (possibly admin-edited) toggle file wins over the debconf db.
+	if [ -f $FEATURES_CONF ]; then
+		val=\$(grep -E '^XE_I2C=' $FEATURES_CONF | tail -n 1 | cut -d= -f2)
+		case "\$val" in
+			auto|yes|no) db_set $PKG_NAME/xe-i2c "\$val" ;;
+		esac
+	fi
+
+	db_input high $PKG_NAME/xe-i2c || true
+	db_go || true
+EOF
+;;
+postinst)
+sed -e 's/^\t*//' <<EOF
+	#!/bin/sh
+	set -e
+
+	CONF=$FEATURES_CONF
+
+	if [ "\$1" = "configure" ]; then
+		. /usr/share/debconf/confmodule
+		db_get $PKG_NAME/xe-i2c || RET=auto
+		case "\$RET" in
+			yes|no) XE_I2C="\$RET" ;;
+			*) XE_I2C=auto ;;
+		esac
+		# dkms output below must not reach the debconf frontend
+		db_stop
+
+		OLD=""
+		if [ -f "\$CONF" ]; then
+			OLD=\$(grep -E '^XE_I2C=' "\$CONF" | tail -n 1 | cut -d= -f2)
+		fi
+		mkdir -p \$(dirname "\$CONF")
+		echo "# Intel Xe DKMS install-time feature toggles (auto/yes/no)" > "\$CONF"
+		echo "XE_I2C=\$XE_I2C" >> "\$CONF"
+		echo "$PKG_NAME: XE_I2C=\$XE_I2C (saved to \$CONF)"
+		if [ -n "\$OLD" ] && [ "\$OLD" != "\$XE_I2C" ]; then
+			echo "$PKG_NAME: XE_I2C changed, rebuild with: dkms build --force -m $PKG_NAME -v <version> && dkms install --force -m $PKG_NAME -v <version>"
+		fi
+	fi
+
+	#DEBHELPER#
+
+	exit 0
+EOF
+;;
+postrm)
+sed -e 's/^\t*//' <<EOF
+	#!/bin/sh
+	set -e
+
+	if [ "\$1" = "purge" ]; then
+		rm -f $FEATURES_CONF
+	fi
+
+	#DEBHELPER#
+
+	exit 0
+EOF
+;;
+*)
+	helpFunction
+;;
+esac

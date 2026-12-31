@@ -116,6 +116,27 @@ sed -e 's/^[[:space:]]*//' -e '/^DEL/d' <<EOF
 	$DKMS     echo -e "No initramfs tool (dracut/update-initramfs/mkinitrd) found, skipping initramfs for :\$kver"
 	$DKMS   fi
 	$DKMS }
+	$DKMS XE_FEATURES_CONF=/etc/dkms/xe-features.conf
+	$DKMS XE_I2C=""
+	$DKMS if [ -n "\$XE_I2C_FEATURE" ]; then
+	$DKMS   XE_I2C="\$XE_I2C_FEATURE"
+	$DKMS elif [ -f /etc/sysconfig/$PKG_NAME ] && grep -Eq '^XE_I2C=' /etc/sysconfig/$PKG_NAME; then
+	$DKMS   XE_I2C=\$(grep -E '^XE_I2C=' /etc/sysconfig/$PKG_NAME | tail -n 1 | cut -d= -f2 | tr -d ' "')
+	$DKMS elif [ -f "\$XE_FEATURES_CONF" ] && grep -Eq '^XE_I2C=' "\$XE_FEATURES_CONF"; then
+	$DKMS   XE_I2C=\$(grep -E '^XE_I2C=' "\$XE_FEATURES_CONF" | tail -n 1 | cut -d= -f2)
+	$DKMS elif ( exec </dev/tty ) 2>/dev/null; then
+	$DKMS   printf "Build Xe I2C support? [auto/yes/no] (default auto, 60s timeout): " >/dev/tty
+	$DKMS   read -t 60 XE_I2C </dev/tty || true
+	$DKMS fi
+	$DKMS case "\$XE_I2C" in
+	$DKMS   y|Y|yes|YES|true) XE_I2C=yes ;;
+	$DKMS   n|N|no|NO|false) XE_I2C=no ;;
+	$DKMS   *) XE_I2C=auto ;;
+	$DKMS esac
+	$DKMS mkdir -p /etc/dkms
+	$DKMS echo "# Intel Xe DKMS install-time feature toggles (auto/yes/no)" > "\$XE_FEATURES_CONF"
+	$DKMS echo "XE_I2C=\$XE_I2C" >> "\$XE_FEATURES_CONF"
+	$DKMS echo "$PKG_NAME: XE_I2C=\$XE_I2C (saved to \$XE_FEATURES_CONF)"
 	$DKMS dkms add -m $PKG_NAME -v $PKG_VER --rpm_safe_upgrade || true
 	$DKMS MKINITRD_DONE="0"
 	$DKMS INITRD_KERNELS=""
@@ -191,6 +212,11 @@ sed -e 's/^[[:space:]]*//' -e '/^DEL/d' <<EOF
 	$DKMS   update_initramfs "\$K"
 	$DKMS done
 	$DKMS dkms remove -m $PKG_NAME -v $PKG_VER --all --rpm_safe_upgrade || true
+
+	%postun
+	$DKMS if [ "\$1" -eq 0 ]; then
+	$DKMS   rm -f /etc/dkms/xe-features.conf
+	$DKMS fi
 
 	%files
 	$DKMS /usr/src/%{name}-%{version}/

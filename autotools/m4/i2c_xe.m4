@@ -22,20 +22,40 @@ dnl # the Xe driver does not register the i2c_designware platform device,
 dnl # which on an unpatched kernel would fail probe with
 dnl # "IRQ index 0 not found" / "invalid resource" (KERN_ERR).
 dnl #
+dnl # The probe can be overridden at install time through XE_I2C=auto|yes|no
+dnl # in /etc/dkms/xe-features.conf (path overridable via XE_FEATURES_CONF).
+dnl #
 AC_DEFUN([AC_XE_I2C_SUPPORTED], [
+	xe_features_conf="${XE_FEATURES_CONF:-/etc/dkms/xe-features.conf}"
+	xe_i2c_feature=auto
+	if test -f "$xe_features_conf"; then
+		xe_i2c_feature=`grep -E '^XE_I2C=' "$xe_features_conf" | tail -n 1 | cut -d= -f2 | tr -d ' "'`
+	fi
+	case "$xe_i2c_feature" in
+	yes|true|no|false) AC_MSG_NOTICE([xe_i2c forced to '$xe_i2c_feature' by $xe_features_conf]) ;;
+	*) xe_i2c_feature=auto ;;
+	esac
+
 	AC_KERNEL_DO_BACKGROUND([
 		xe_i2c_ok=no
 
+		case "$xe_i2c_feature" in
+		yes|true) xe_i2c_ok=yes ;;
+		no|false) xe_i2c_ok=forced_no ;;
+		esac
+
 		dnl (a) mainline v6.17+ already carries polling + Xe quirk natively
-		AC_KERNEL_TRY_COMPILE([
-			#include <linux/version.h>
-			#if LINUX_VERSION_CODE < KERNEL_VERSION(6,17,0)
-			#error kernel too old for native Xe i2c
-			#endif
-		], [], [xe_i2c_ok=yes], [])
+		if test "x$xe_i2c_ok" = "xno"; then
+			AC_KERNEL_TRY_COMPILE([
+				#include <linux/version.h>
+				#if LINUX_VERSION_CODE < KERNEL_VERSION(6,17,0)
+				#error kernel too old for native Xe i2c
+				#endif
+			], [], [xe_i2c_ok=yes], [])
+		fi
 
 		dnl (b) RHEL 10.2 carries the required DesignWare changes
-		if test "x$xe_i2c_ok" != "xyes"; then
+		if test "x$xe_i2c_ok" = "xno"; then
 			AC_KERNEL_TRY_COMPILE([
 				#include <linux/version.h>
 				#if !defined(RHEL_RELEASE_CODE) || !defined(RHEL_RELEASE_VERSION)
@@ -49,7 +69,7 @@ AC_DEFUN([AC_XE_I2C_SUPPORTED], [
 		dnl (c) backported kernels export our dummy symbol; check Module.symvers
 		dnl     only (empty file list = no source-grep fallback, no kernel source
 		dnl     needed on the target).
-		if test "x$xe_i2c_ok" != "xyes"; then
+		if test "x$xe_i2c_ok" = "xno"; then
 			AC_KERNEL_CHECK_SYMBOL_EXPORT([__i2c_dw_read_intr_mask], [],
 				[xe_i2c_ok=yes], [])
 		fi

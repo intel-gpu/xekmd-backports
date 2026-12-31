@@ -101,6 +101,7 @@ XE_DKMS_MK_RULES=$(BACKPORT_DIR)/scripts/backport-mkdebrules
 XE_DKMS_MK_DKMS=$(BACKPORT_DIR)/scripts/backport-mkxedebdkms
 XE_DKMS_MK_README=$(BACKPORT_DIR)/scripts/backport-mkdebreadme
 XE_DKMS_MK_COPYRIGHT=$(BACKPORT_DIR)/scripts/backport-mkdebcopyright
+XE_DKMS_MK_FEATURES=$(BACKPORT_DIR)/scripts/backport-mkdebfeatures
 
 #------------------------------------------------------------------------------
 #
@@ -135,6 +136,10 @@ xe-dkms-deb-pkg-build: clean
 		fi 		\
 	done > debian/$(XE_PKG_NAME).install.in
 	$(CONFIG_SHELL) $(XE_DKMS_MK_DKMS) -n $(XE_PKG_NAME) -v $(XE_PKG_VERSION) -r $(XE_PKG_RELEASE) $(BUILD_CONFIG_ARG) > debian/$(XE_PKG_NAME).dkms.in
+	for f in templates config postinst postrm; do \
+		$(CONFIG_SHELL) $(XE_DKMS_MK_FEATURES) -n $(XE_PKG_NAME) -f $$f > debian/$(XE_PKG_NAME).$$f || exit 1; \
+	done
+	chmod 755 debian/$(XE_PKG_NAME).config debian/$(XE_PKG_NAME).postinst debian/$(XE_PKG_NAME).postrm
 	$(CONFIG_SHELL) $(XE_DKMS_MK_README) -n $(XE_PKG_NAME) -v $(XE_PKG_VERSION) -r $(XE_PKG_RELEASE) > debian/README.Debian
 	$(CONFIG_SHELL) $(XE_DKMS_MK_COPYRIGHT) -n $(XE_PKG_NAME) -v $(XE_PKG_VERSION) -r $(XE_PKG_RELEASE) > debian/copyright
 	+dch -l "+i${XE_PKG_RELEASE}-" -m "build ${XE_PKG_RELEASE}"

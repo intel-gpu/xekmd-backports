@@ -1,0 +1,54 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Date: Tue, 22 Dec 2026 22:25:27 +0530
+Subject: [PATCH] drm/xe: Kick timed out jobs off the engine with the minimum
+ preempt timeout
+
+The TDR disables scheduling of a timed out queue with the minimum
+preempt timeout only when the timeout check was skipped. This dates
+back to when the schedule disable was issued before the timeout check,
+to sample the context timestamp, and the job could still turn out to
+be healthy, so it had to be preempted gracefully.
+
+Since commit bb63e7257e63 ("drm/xe: Avoid toggling schedule state to
+check LRC timestamp in TDR") the timeout check and capture are done
+before the schedule disable, which is only reached once the job is
+deemed hung and the queue banned. Nothing depends on the context
+yielding anymore, but GuC still waits out its preempt timeout before
+resetting the engine, delaying recovery by up to that timeout.
+
+Use the minimum preempt timeout whenever the timed out queue is the
+one being disabled. A multi-queue secondary timeout still disables the
+primary gracefully, since the minimum preempt timeout stays in the
+primary's GuC policy and an idle primary is not banned.
+
+v2:
+- Keep the graceful disable for a multi-queue secondary timeout (Sashiko)
+
+Reviewed-by: Matthew Auld <matthew.auld@intel.com>
+Signed-off-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Link: https://patch.msgid.link/20261222165518.2200388-18-himal.prasad.ghimiray@intel.com
+Signed-off-by: Matt Roper <matthew.d.roper@intel.com>
+(cherry-picked from commit fba5425bc3f8e5c9d34177a8bec1fefcdf71d312 linux-next)
+Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
+---
+ drivers/gpu/drm/xe/xe_guc_submit.c | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_guc_submit.c b/drivers/gpu/drm/xe/xe_guc_submit.c
+index 177f60f20ca1..915baf8c361f 100644
+--- a/drivers/gpu/drm/xe/xe_guc_submit.c
++++ b/drivers/gpu/drm/xe/xe_guc_submit.c
+@@ -1744,7 +1744,8 @@ guc_exec_queue_timedout_job(struct drm_sched_job *drm_job)
+ 			if (!ret || xe_guc_read_stopped(guc))
+ 				goto trigger_reset;
+ 
+-			disable_scheduling(primary, skip_timeout_check);
++			/* The minimum preempt timeout sticks, keep it off a reusable primary */
++			disable_scheduling(primary, skip_timeout_check || q == primary);
+ 		}
+ 
+ 		/*
+-- 
+2.43.0
+

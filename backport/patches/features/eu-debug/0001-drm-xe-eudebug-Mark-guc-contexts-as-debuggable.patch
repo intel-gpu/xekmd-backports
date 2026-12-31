@@ -34,7 +34,7 @@ Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
  9 files changed, 81 insertions(+)
 
 diff --git a/drivers/gpu/drm/xe/abi/guc_actions_abi.h b/drivers/gpu/drm/xe/abi/guc_actions_abi.h
-index f5c9b3703..76b3c6167 100644
+index f5c9b37038d4..76b3c616721f 100644
 --- a/drivers/gpu/drm/xe/abi/guc_actions_abi.h
 +++ b/drivers/gpu/drm/xe/abi/guc_actions_abi.h
 @@ -162,6 +162,7 @@ enum xe_guc_action {
@@ -54,7 +54,7 @@ index f5c9b3703..76b3c6167 100644
 +};
  #endif
 diff --git a/drivers/gpu/drm/xe/abi/guc_klvs_abi.h b/drivers/gpu/drm/xe/abi/guc_klvs_abi.h
-index 4bcdc1a96..147a1d0a1 100644
+index 4bcdc1a96785..147a1d0a1472 100644
 --- a/drivers/gpu/drm/xe/abi/guc_klvs_abi.h
 +++ b/drivers/gpu/drm/xe/abi/guc_klvs_abi.h
 @@ -522,6 +522,7 @@ enum xe_guc_klv_ids {
@@ -66,18 +66,18 @@ index 4bcdc1a96..147a1d0a1 100644
  	GUC_WA_KLV_REMAP_RANGED_TLB_INV							= 0x900f,
  	GUC_WA_KLV_IGNORE_MMIO_READ_SEM_TOKEN_64					= 0x9010,
 diff --git a/drivers/gpu/drm/xe/xe_exec_queue.c b/drivers/gpu/drm/xe/xe_exec_queue.c
-index d1a8e0910..06e017560 100644
+index 95660f84ab67..347a578231d5 100644
 --- a/drivers/gpu/drm/xe/xe_exec_queue.c
 +++ b/drivers/gpu/drm/xe/xe_exec_queue.c
-@@ -19,6 +19,7 @@
- #include "xe_gt.h"
+@@ -20,6 +20,7 @@
  #include "xe_gt_sriov_pf.h"
  #include "xe_gt_sriov_vf.h"
+ #include "xe_hw_engine.h"
 +#include "xe_guc.h"
  #include "xe_hw_engine_class_sysfs.h"
  #include "xe_hw_engine_group.h"
  #include "xe_irq.h"
-@@ -1062,6 +1063,7 @@ static int exec_queue_set_eudebug(struct xe_device *xe, struct xe_exec_queue *q,
+@@ -1078,6 +1079,7 @@ static int exec_queue_set_eudebug(struct xe_device *xe, struct xe_exec_queue *q,
  				  u64 value)
  {
  	const u64 known_flags = DRM_XE_EXEC_QUEUE_EUDEBUG_FLAG_ENABLE;
@@ -85,7 +85,7 @@ index d1a8e0910..06e017560 100644
  
  	if (XE_IOCTL_DBG(xe, (q->class != XE_ENGINE_CLASS_RENDER &&
  			      q->class != XE_ENGINE_CLASS_COMPUTE)))
-@@ -1073,6 +1075,9 @@ static int exec_queue_set_eudebug(struct xe_device *xe, struct xe_exec_queue *q,
+@@ -1089,6 +1091,9 @@ static int exec_queue_set_eudebug(struct xe_device *xe, struct xe_exec_queue *q,
  	if (XE_IOCTL_DBG(xe, !IS_ENABLED(CONFIG_DRM_XE_EUDEBUG)))
  		return -EOPNOTSUPP;
  
@@ -96,10 +96,10 @@ index d1a8e0910..06e017560 100644
  		return -EINVAL;
  	/*
 diff --git a/drivers/gpu/drm/xe/xe_guc.c b/drivers/gpu/drm/xe/xe_guc.c
-index 6b94bbb4f..238b1d61a 100644
+index 9864773e7e3f..ce65d2f8b268 100644
 --- a/drivers/gpu/drm/xe/xe_guc.c
 +++ b/drivers/gpu/drm/xe/xe_guc.c
-@@ -1934,6 +1934,23 @@ u16 xe_hwe_guc_logical_instance(struct xe_hw_engine *hwe)
+@@ -1948,6 +1948,23 @@ u16 xe_hwe_guc_logical_instance(struct xe_hw_engine *hwe)
  	return hwe->logical_instance;
  }
  
@@ -124,7 +124,7 @@ index 6b94bbb4f..238b1d61a 100644
  #include "tests/xe_guc_g2g_test.c"
  #endif
 diff --git a/drivers/gpu/drm/xe/xe_guc.h b/drivers/gpu/drm/xe/xe_guc.h
-index 02e1dd4aa..0389018b4 100644
+index 02e1dd4aa08f..0389018b4e3f 100644
 --- a/drivers/gpu/drm/xe/xe_guc.h
 +++ b/drivers/gpu/drm/xe/xe_guc.h
 @@ -29,6 +29,8 @@
@@ -145,10 +145,10 @@ index 02e1dd4aa..0389018b4 100644
  #if IS_ENABLED(CONFIG_DRM_XE_KUNIT_TEST)
  int xe_guc_g2g_test_notification(struct xe_guc *guc, u32 *payload, u32 len);
 diff --git a/drivers/gpu/drm/xe/xe_guc_ads.c b/drivers/gpu/drm/xe/xe_guc_ads.c
-index de51ac612..652ea0c3c 100644
+index 5a4ed4f23711..3eae2f93b858 100644
 --- a/drivers/gpu/drm/xe/xe_guc_ads.c
 +++ b/drivers/gpu/drm/xe/xe_guc_ads.c
-@@ -402,6 +402,23 @@ static void guc_waklv_init(struct xe_guc_ads *ads)
+@@ -404,6 +404,23 @@ static void guc_waklv_init(struct xe_guc_ads *ads)
  				 GUC_FEATURE_KLV_DISABLE_MULTI_QUEUE);
  	}
  
@@ -173,10 +173,10 @@ index de51ac612..652ea0c3c 100644
  	if (!size)
  		return;
 diff --git a/drivers/gpu/drm/xe/xe_guc_submit.c b/drivers/gpu/drm/xe/xe_guc_submit.c
-index 61c90064b..cfaa6a589 100644
+index 33dc7294d5c1..087238e67eda 100644
 --- a/drivers/gpu/drm/xe/xe_guc_submit.c
 +++ b/drivers/gpu/drm/xe/xe_guc_submit.c
-@@ -1015,6 +1015,34 @@ static u32 xe_hwe_guc_logical_to_submit_mask(struct xe_hw_engine *hwe, u32 logic
+@@ -1020,6 +1020,34 @@ static u32 xe_hwe_guc_logical_to_submit_mask(struct xe_hw_engine *hwe, u32 logic
  	return logical_mask;
  }
  
@@ -211,7 +211,7 @@ index 61c90064b..cfaa6a589 100644
  static void register_exec_queue(struct xe_exec_queue *q, int ctx_type)
  {
  	struct xe_guc *guc = exec_queue_to_guc(q);
-@@ -1076,6 +1104,9 @@ static void register_exec_queue(struct xe_exec_queue *q, int ctx_type)
+@@ -1082,6 +1110,9 @@ static void register_exec_queue(struct xe_exec_queue *q, int ctx_type)
  
  	if (xe_exec_queue_is_multi_queue_secondary(q))
  		guc_exec_queue_send_cgp_sync(q, CGP_SYNC_REGISTRATION);
@@ -222,10 +222,10 @@ index 61c90064b..cfaa6a589 100644
  
  static u32 wq_space_until_wrap(struct xe_exec_queue *q)
 diff --git a/drivers/gpu/drm/xe/xe_guc_submit.h b/drivers/gpu/drm/xe/xe_guc_submit.h
-index ccade320d..e7a24f8ec 100644
+index f450b53e04f6..8b9da6b28679 100644
 --- a/drivers/gpu/drm/xe/xe_guc_submit.h
 +++ b/drivers/gpu/drm/xe/xe_guc_submit.h
-@@ -56,5 +56,6 @@ void xe_guc_register_vf_exec_queue(struct xe_exec_queue *q, int ctx_type);
+@@ -57,5 +57,6 @@ void xe_guc_register_vf_exec_queue(struct xe_exec_queue *q, int ctx_type);
  bool xe_guc_has_registered_mlrc_queues(struct xe_guc *guc);
  
  int xe_guc_contexts_hwsp_rebase(struct xe_guc *guc, void *scratch);
@@ -233,7 +233,7 @@ index ccade320d..e7a24f8ec 100644
  
  #endif
 diff --git a/drivers/gpu/drm/xe/xe_wa_oob.rules b/drivers/gpu/drm/xe/xe_wa_oob.rules
-index 29d65bee3..b74674ca3 100644
+index 6e5658142ab2..b9f5e8de0eeb 100644
 --- a/drivers/gpu/drm/xe/xe_wa_oob.rules
 +++ b/drivers/gpu/drm/xe/xe_wa_oob.rules
 @@ -61,6 +61,8 @@

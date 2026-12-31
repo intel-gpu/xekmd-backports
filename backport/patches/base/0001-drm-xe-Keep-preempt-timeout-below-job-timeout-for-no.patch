@@ -1,0 +1,83 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Date: Tue, 22 Dec 2026 22:25:20 +0530
+Subject: [PATCH] drm/xe: Keep preempt timeout below job timeout for non-LR
+ exec queues
+
+A job waiting behind a non-yielding context only runs once GuC resets
+that context at its preempt timeout. If that is not below the job
+timeout, the waiting job's TDR fires first.
+
+Clamp the preempt timeout of non-LR exec queues to the job timeout minus
+min(1s, job_timeout_ms / 2) and notify once when this happens.
+
+v2:
+- Leave a margin below the job timeout
+- Fix commit message
+
+Signed-off-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Reviewed-by: Matthew Auld <matthew.auld@intel.com>
+Link: https://patch.msgid.link/20261222165518.2200388-11-himal.prasad.ghimiray@intel.com
+Signed-off-by: Matt Roper <matthew.d.roper@intel.com>
+(cherry-picked from commit c79bbb95203624c806d20c8d706d39340e8ff4cf linux-next)
+Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
+---
+ drivers/gpu/drm/xe/xe_exec_queue.c | 20 ++++++++++++++++++--
+ drivers/gpu/drm/xe/xe_hw_engine.h  |  2 ++
+ 2 files changed, 20 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_exec_queue.c b/drivers/gpu/drm/xe/xe_exec_queue.c
+index 93c8fa491f16..3db84904e1ca 100644
+--- a/drivers/gpu/drm/xe/xe_exec_queue.c
++++ b/drivers/gpu/drm/xe/xe_exec_queue.c
+@@ -20,6 +20,7 @@
+ #include "xe_gt.h"
+ #include "xe_gt_sriov_pf.h"
+ #include "xe_gt_sriov_vf.h"
++#include "xe_hw_engine.h"
+ #include "xe_hw_engine_class_sysfs.h"
+ #include "xe_hw_engine_group.h"
+ #include "xe_irq.h"
+@@ -236,9 +237,24 @@ static struct xe_exec_queue *__xe_exec_queue_alloc(struct xe_device *xe,
+ 
+ 	q->sched_props.timeslice_us = hwe->eclass->sched_props.timeslice_us;
+ 	q->sched_props.preempt_timeout_us =
+-				hwe->eclass->sched_props.preempt_timeout_us;
++				READ_ONCE(hwe->eclass->sched_props.preempt_timeout_us);
+ 	q->sched_props.job_timeout_ms =
+-				hwe->eclass->sched_props.job_timeout_ms;
++				READ_ONCE(hwe->eclass->sched_props.job_timeout_ms);
++	if (!(vm && xe_vm_in_lr_mode(vm))) {
++		u32 job_timeout_ms = q->sched_props.job_timeout_ms;
++		u32 margin_ms = min_t(u32, XE_PREEMPT_TIMEOUT_MARGIN_MS,
++				      job_timeout_ms / 2);
++		u64 max_preempt_us = (u64)(job_timeout_ms - margin_ms) *
++				     USEC_PER_MSEC;
++
++		if (q->sched_props.preempt_timeout_us > max_preempt_us) {
++			drm_notice_once(&xe->drm,
++					"%s: preempt_timeout_us %u too close to job_timeout_ms %u, clamping to %llu for non-LR exec queues\n",
++					hwe->name, q->sched_props.preempt_timeout_us,
++					job_timeout_ms, max_preempt_us);
++			q->sched_props.preempt_timeout_us = max_preempt_us;
++		}
++	}
+ 	if (q->flags & EXEC_QUEUE_FLAG_KERNEL &&
+ 	    q->flags & EXEC_QUEUE_FLAG_HIGH_PRIORITY)
+ 		q->sched_props.priority = XE_EXEC_QUEUE_PRIORITY_KERNEL;
+diff --git a/drivers/gpu/drm/xe/xe_hw_engine.h b/drivers/gpu/drm/xe/xe_hw_engine.h
+index c3ee37f8cfc0..33d787636654 100644
+--- a/drivers/gpu/drm/xe/xe_hw_engine.h
++++ b/drivers/gpu/drm/xe/xe_hw_engine.h
+@@ -38,6 +38,8 @@ struct xe_exec_queue;
+ #else
+ #define XE_HW_ENGINE_PREEMPT_TIMEOUT (640 * 1000)
+ #endif
++/* Slack for GuC to reset a non-yielding context and run the waiting job before its TDR fires */
++#define XE_PREEMPT_TIMEOUT_MARGIN_MS 1000
+ #ifdef CONFIG_DRM_XE_PREEMPT_TIMEOUT_MIN
+ #define XE_HW_ENGINE_PREEMPT_TIMEOUT_MIN CONFIG_DRM_XE_PREEMPT_TIMEOUT_MIN
+ #else
+-- 
+2.43.0
+

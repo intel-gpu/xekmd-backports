@@ -1,0 +1,184 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Date: Tue, 22 Dec 2026 22:25:22 +0530
+Subject: [PATCH] drm/xe: Let the TDR wait out the preempt timeout before
+ escalating
+
+A job queued behind a context that is slow to preempt, e.g. an LR
+compute kernel, can legitimately wait up to that context's preempt
+timeout. When this exceeds the job timeout, the TDR of the waiting
+non-LR job fires first, sees the job as not started and escalates to a
+GT reset, killing healthy queues.
+
+Rearm the TDR while a job has made no progress (not started or stuck
+context timestamp) until the engine class preempt timeout, plus the
+margin GuC needs to reset the holder and run the job, has elapsed.
+
+v2:
+- Use the max preempt timeout of RCS and CCS for either class (Sashiko)
+- Track hold-off by elapsed time instead of TDR count (Sashiko)
+- Skip hold-off for a zero job timeout (Sashiko)
+- Reset hold-off on job (re)submission (Sashiko)
+
+v3:
+- Add XE_PREEMPT_TIMEOUT_MARGIN_MS to the hold-off bound (Sashiko)
+
+v4:
+- Move the hold-off bound into xe_exec_queue_preempt_hold_off_us() for
+  reuse by OA (Sashiko)
+- Escalate once the hold-off bound has elapsed, not one TDR later (Sashiko)
+
+Signed-off-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Reviewed-by: Matthew Brost <matthew.brost@intel.com>
+Link: https://patch.msgid.link/20261222165518.2200388-13-himal.prasad.ghimiray@intel.com
+Signed-off-by: Matt Roper <matthew.d.roper@intel.com>
+(cherry-picked from commit 5b2ec21800bcefe27941509c5116ebd4d236fb6d linux-next)
+Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
+---
+ drivers/gpu/drm/xe/xe_exec_queue.c      | 29 +++++++++++++++++++++++++
+ drivers/gpu/drm/xe/xe_exec_queue.h      |  2 ++
+ drivers/gpu/drm/xe/xe_guc_submit.c      | 25 +++++++++++++++++++++
+ drivers/gpu/drm/xe/xe_sched_job_types.h |  3 +++
+ 4 files changed, 59 insertions(+)
+
+diff --git a/drivers/gpu/drm/xe/xe_exec_queue.c b/drivers/gpu/drm/xe/xe_exec_queue.c
+index a48db6e8f951..30665882406a 100644
+--- a/drivers/gpu/drm/xe/xe_exec_queue.c
++++ b/drivers/gpu/drm/xe/xe_exec_queue.c
+@@ -1577,6 +1577,35 @@ bool xe_exec_queue_is_lr(struct xe_exec_queue *q)
+ 		!(q->flags & EXEC_QUEUE_FLAG_VM);
+ }
+ 
++/**
++ * xe_exec_queue_preempt_hold_off_us() - Longest time GuC may keep a job off the engine
++ * @q: The exec_queue
++ *
++ * GuC may keep a job of @q unscheduled while it preempts another context, which
++ * takes up to that context's preempt timeout plus the time to reset it and run
++ * the job.
++ *
++ * Return: The hold-off bound in microseconds.
++ */
++u64 xe_exec_queue_preempt_hold_off_us(struct xe_exec_queue *q)
++{
++	struct xe_hw_engine_class_intf *eclass = q->gt->eclass;
++	u32 preempt_us = READ_ONCE(q->hwe->eclass->sched_props.preempt_timeout_us);
++
++	/* GuC may serialize RCS and CCS, so either class can hold off the other */
++	if (q->class == XE_ENGINE_CLASS_RENDER ||
++	    q->class == XE_ENGINE_CLASS_COMPUTE) {
++		u32 rcs_us =
++			READ_ONCE(eclass[XE_ENGINE_CLASS_RENDER].sched_props.preempt_timeout_us);
++		u32 ccs_us =
++			READ_ONCE(eclass[XE_ENGINE_CLASS_COMPUTE].sched_props.preempt_timeout_us);
++
++		preempt_us = max3(preempt_us, rcs_us, ccs_us);
++	}
++
++	return (u64)preempt_us + XE_PREEMPT_TIMEOUT_MARGIN_MS * USEC_PER_MSEC;
++}
++
+ /**
+  * xe_exec_queue_is_idle() - Whether an exec_queue is idle.
+  * @q: The exec_queue
+diff --git a/drivers/gpu/drm/xe/xe_exec_queue.h b/drivers/gpu/drm/xe/xe_exec_queue.h
+index 0225426c57b0..f6842afe40a1 100644
+--- a/drivers/gpu/drm/xe/xe_exec_queue.h
++++ b/drivers/gpu/drm/xe/xe_exec_queue.h
+@@ -116,6 +116,8 @@ static inline struct xe_exec_queue *xe_exec_queue_multi_queue_primary(struct xe_
+ 
+ bool xe_exec_queue_is_lr(struct xe_exec_queue *q);
+ 
++u64 xe_exec_queue_preempt_hold_off_us(struct xe_exec_queue *q);
++
+ bool xe_exec_queue_is_idle(struct xe_exec_queue *q);
+ 
+ void xe_exec_queue_kill(struct xe_exec_queue *q);
+diff --git a/drivers/gpu/drm/xe/xe_guc_submit.c b/drivers/gpu/drm/xe/xe_guc_submit.c
+index cc0bb773e481..5443a0cdc40b 100644
+--- a/drivers/gpu/drm/xe/xe_guc_submit.c
++++ b/drivers/gpu/drm/xe/xe_guc_submit.c
+@@ -1273,6 +1273,7 @@ guc_exec_queue_run_job(struct drm_sched_job *drm_job)
+ 			register_exec_queue(q, GUC_CONTEXT_NORMAL);
+ 		if (!job->restore_replay)
+ 			q->ring_ops->emit_job(job);
++		job->held_off_since = 0;
+ 		submit_exec_queue(q, job);
+ 		job->restore_replay = false;
+ 	}
+@@ -1409,6 +1410,23 @@ static bool guc_submit_hint_wedged(struct xe_guc *guc)
+ 
+ #define ADJUST_FIVE_PERCENT(__t)	mul_u64_u32_div(__t, 105, 100)
+ 
++static bool job_held_off_by_preemption(struct xe_exec_queue *q,
++				       struct xe_sched_job *job, u32 timeout_ms)
++{
++	ktime_t now = ktime_get();
++
++	/* A zero job timeout would rearm the TDR back to back */
++	if (!timeout_ms)
++		return false;
++
++	/* The job had already waited timeout_ms when its TDR first fired */
++	if (!job->held_off_since)
++		job->held_off_since = ktime_sub(now, ms_to_ktime(timeout_ms));
++
++	return ktime_us_delta(now, job->held_off_since) <
++	       (s64)xe_exec_queue_preempt_hold_off_us(q);
++}
++
+ static bool check_timeout(struct xe_exec_queue *q, struct xe_sched_job *job)
+ {
+ 	struct xe_gt *gt = guc_to_gt(exec_queue_to_guc(q));
+@@ -1418,6 +1436,9 @@ static bool check_timeout(struct xe_exec_queue *q, struct xe_sched_job *job)
+ 	u64 running_time_ms;
+ 
+ 	if (!xe_sched_job_started(job)) {
++		if (job_held_off_by_preemption(q, job, timeout_ms))
++			return false;
++
+ 		xe_gt_warn(gt, "Check job timeout: seqno=%u, lrc_seqno=%u, guc_id=%d, not started",
+ 			   xe_sched_job_seqno(job), xe_sched_job_lrc_seqno(job),
+ 			   q->guc->id);
+@@ -1428,6 +1449,9 @@ static bool check_timeout(struct xe_exec_queue *q, struct xe_sched_job *job)
+ 
+ 	ctx_timestamp = lower_32_bits(xe_lrc_timestamp(q->lrc[0]));
+ 	if (ctx_timestamp == job->sample_timestamp) {
++		if (job_held_off_by_preemption(q, job, timeout_ms))
++			return false;
++
+ 		if (IS_SRIOV_VF(gt_to_xe(gt)))
+ 			xe_gt_notice(gt, "Check job timeout: seqno=%u, lrc_seqno=%u, guc_id=%d, timestamp stuck",
+ 				     xe_sched_job_seqno(job),
+@@ -1440,6 +1464,7 @@ static bool check_timeout(struct xe_exec_queue *q, struct xe_sched_job *job)
+ 		return xe_sched_invalidate_job(job, 0);
+ 	}
+ 
++	job->held_off_since = 0;
+ 	job->sample_timestamp = ctx_timestamp;
+ 	ctx_job_timestamp = xe_lrc_ctx_job_timestamp(q->lrc[0]);
+ 
+diff --git a/drivers/gpu/drm/xe/xe_sched_job_types.h b/drivers/gpu/drm/xe/xe_sched_job_types.h
+index 0490b1247a6e..82655079b1d7 100644
+--- a/drivers/gpu/drm/xe/xe_sched_job_types.h
++++ b/drivers/gpu/drm/xe/xe_sched_job_types.h
+@@ -7,6 +7,7 @@
+ #define _XE_SCHED_JOB_TYPES_H_
+ 
+ #include <linux/kref.h>
++#include <linux/ktime.h>
+ 
+ #include <drm/gpu_scheduler.h>
+ 
+@@ -61,6 +62,8 @@ struct xe_sched_job {
+ 	u32 migrate_flush_flags;
+ 	/** @sample_timestamp: Sampling of job timestamp in TDR */
+ 	u64 sample_timestamp;
++	/** @held_off_since: start of the current TDR hold-off without job progress, 0 if none */
++	ktime_t held_off_since;
+ 	/** @ring_ops_flush_tlb: The ring ops need to flush TLB before payload. */
+ 	bool ring_ops_flush_tlb;
+ 	/** @ring_ops_force_reset: The ring ops need to trigger a reset before payload. */
+-- 
+2.43.0
+

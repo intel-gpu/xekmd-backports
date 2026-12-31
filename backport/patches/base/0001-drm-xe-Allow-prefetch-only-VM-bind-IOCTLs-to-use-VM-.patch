@@ -20,10 +20,10 @@ Signed-off-by: Pravalika Gurram <pravalika.gurram@intel.com>
  2 files changed, 33 insertions(+), 5 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/xe_vm.c b/drivers/gpu/drm/xe/xe_vm.c
-index b2e7ec6bf..36cdb1cea 100644
+index a974fd9d3b6c4..824fc54f90094 100644
 --- a/drivers/gpu/drm/xe/xe_vm.c
 +++ b/drivers/gpu/drm/xe/xe_vm.c
-@@ -2473,10 +2473,12 @@ vm_bind_ioctl_ops_create(struct xe_vm *vm, struct xe_vma_ops *vops,
+@@ -2504,10 +2504,12 @@ vm_bind_ioctl_ops_create(struct xe_vm *vm, struct xe_vma_ops *vops,
  			.map.gem.offset = bo_offset_or_userptr,
  		};
  
@@ -36,7 +36,7 @@ index b2e7ec6bf..36cdb1cea 100644
  		ops = drm_gpuvm_sm_unmap_ops_create(&vm->gpuvm, addr, range);
  		break;
  	case DRM_XE_VM_BIND_OP_PREFETCH:
-@@ -2485,6 +2487,7 @@ vm_bind_ioctl_ops_create(struct xe_vm *vm, struct xe_vma_ops *vops,
+@@ -2516,6 +2518,7 @@ vm_bind_ioctl_ops_create(struct xe_vm *vm, struct xe_vma_ops *vops,
  	case DRM_XE_VM_BIND_OP_UNMAP_ALL:
  		xe_assert(vm->xe, bo);
  
@@ -44,7 +44,7 @@ index b2e7ec6bf..36cdb1cea 100644
  		err = xe_bo_lock(bo, true);
  		if (err)
  			return ERR_PTR(err);
-@@ -2546,6 +2549,9 @@ vm_bind_ioctl_ops_create(struct xe_vm *vm, struct xe_vma_ops *vops,
+@@ -2577,6 +2580,9 @@ vm_bind_ioctl_ops_create(struct xe_vm *vm, struct xe_vma_ops *vops,
  			u32 i;
  			bool need_put;
  
@@ -54,7 +54,7 @@ index b2e7ec6bf..36cdb1cea 100644
  			if (!xe_vma_is_cpu_addr_mirror(vma)) {
  				op->prefetch.region = prefetch_region;
  				continue;
-@@ -2737,10 +2743,12 @@ static int xe_vma_op_commit(struct xe_vm *vm, struct xe_vma_op *op)
+@@ -2768,10 +2774,12 @@ static int xe_vma_op_commit(struct xe_vm *vm, struct xe_vma_op *op)
  {
  	int err = 0;
  
@@ -68,7 +68,7 @@ index b2e7ec6bf..36cdb1cea 100644
  		err |= xe_vm_insert_vma(vm, op->map.vma);
  		if (!err)
  			op->flags |= XE_VMA_OP_COMMITTED;
-@@ -2750,6 +2758,8 @@ static int xe_vma_op_commit(struct xe_vm *vm, struct xe_vma_op *op)
+@@ -2781,6 +2789,8 @@ static int xe_vma_op_commit(struct xe_vm *vm, struct xe_vma_op *op)
  		u8 tile_present =
  			gpuva_to_vma(op->base.remap.unmap->va)->tile_present;
  
@@ -77,7 +77,7 @@ index b2e7ec6bf..36cdb1cea 100644
  		prep_vma_destroy(vm, gpuva_to_vma(op->base.remap.unmap->va),
  				 true);
  		op->flags |= XE_VMA_OP_COMMITTED;
-@@ -2784,6 +2794,8 @@ static int xe_vma_op_commit(struct xe_vm *vm, struct xe_vma_op *op)
+@@ -2815,6 +2825,8 @@ static int xe_vma_op_commit(struct xe_vm *vm, struct xe_vma_op *op)
  		break;
  	}
  	case DRM_GPUVA_OP_UNMAP:
@@ -86,7 +86,7 @@ index b2e7ec6bf..36cdb1cea 100644
  		prep_vma_destroy(vm, gpuva_to_vma(op->base.unmap.va), true);
  		op->flags |= XE_VMA_OP_COMMITTED;
  		break;
-@@ -3008,10 +3020,12 @@ static void xe_vma_op_unwind(struct xe_vm *vm, struct xe_vma_op *op,
+@@ -3039,10 +3051,12 @@ static void xe_vma_op_unwind(struct xe_vm *vm, struct xe_vma_op *op,
  			     bool post_commit, bool prev_post_commit,
  			     bool next_post_commit)
  {
@@ -100,16 +100,16 @@ index b2e7ec6bf..36cdb1cea 100644
  		if (op->map.vma) {
  			prep_vma_destroy(vm, op->map.vma, post_commit);
  			xe_vma_destroy_unlocked(op->map.vma);
-@@ -3021,6 +3035,8 @@ static void xe_vma_op_unwind(struct xe_vm *vm, struct xe_vma_op *op,
+@@ -3052,6 +3066,8 @@ static void xe_vma_op_unwind(struct xe_vm *vm, struct xe_vma_op *op,
  	{
  		struct xe_vma *vma = gpuva_to_vma(op->base.unmap.va);
  
 +		xe_vm_assert_write_mode_or_garbage_collector(vm);
 +
- 		if (vma) {
- 			xe_svm_notifier_lock(vm);
- 			vma->gpuva.flags &= ~XE_VMA_DESTROYED;
-@@ -3034,6 +3050,8 @@ static void xe_vma_op_unwind(struct xe_vm *vm, struct xe_vma_op *op,
+ 		if (vma)
+ 			unprep_vma_destroy(vm, vma, post_commit);
+ 		break;
+@@ -3060,6 +3076,8 @@ static void xe_vma_op_unwind(struct xe_vm *vm, struct xe_vma_op *op,
  	{
  		struct xe_vma *vma = gpuva_to_vma(op->base.remap.unmap->va);
  
@@ -118,7 +118,7 @@ index b2e7ec6bf..36cdb1cea 100644
  		if (op->remap.prev) {
  			prep_vma_destroy(vm, op->remap.prev, prev_post_commit);
  			xe_vma_destroy_unlocked(op->remap.prev);
-@@ -3618,7 +3636,7 @@ static struct dma_fence *vm_bind_ioctl_ops_execute(struct xe_vm *vm,
+@@ -3641,7 +3659,7 @@ static struct dma_fence *vm_bind_ioctl_ops_execute(struct xe_vm *vm,
  	struct dma_fence *fence;
  	int err = 0;
  
@@ -127,7 +127,7 @@ index b2e7ec6bf..36cdb1cea 100644
  
  	xe_validation_guard(&ctx, &vm->xe->val, &exec,
  			    ((struct xe_val_flags) {
-@@ -3941,7 +3959,7 @@ int xe_vm_bind_ioctl(struct drm_device *dev, void *data, struct drm_file *file)
+@@ -3964,7 +3982,7 @@ int xe_vm_bind_ioctl(struct drm_device *dev, void *data, struct drm_file *file)
  	u32 num_syncs, num_ufence = 0;
  	struct xe_sync_entry *syncs = NULL;
  	struct drm_xe_vm_bind_op *bind_ops = NULL;
@@ -136,7 +136,7 @@ index b2e7ec6bf..36cdb1cea 100644
  	struct dma_fence *fence;
  	int err;
  	int i;
-@@ -4116,6 +4134,11 @@ int xe_vm_bind_ioctl(struct drm_device *dev, void *data, struct drm_file *file)
+@@ -4139,6 +4157,11 @@ int xe_vm_bind_ioctl(struct drm_device *dev, void *data, struct drm_file *file)
  		goto unwind_ops;
  	}
  
@@ -148,7 +148,7 @@ index b2e7ec6bf..36cdb1cea 100644
  	err = xe_vma_ops_alloc(&vops, args->num_binds > 1);
  	if (err)
  		goto unwind_ops;
-@@ -4152,7 +4175,10 @@ int xe_vm_bind_ioctl(struct drm_device *dev, void *data, struct drm_file *file)
+@@ -4175,7 +4198,10 @@ int xe_vm_bind_ioctl(struct drm_device *dev, void *data, struct drm_file *file)
  free_bos:
  	kvfree(bos);
  release_vm_lock:
@@ -161,7 +161,7 @@ index b2e7ec6bf..36cdb1cea 100644
  	if (q)
  		xe_exec_queue_put(q);
 diff --git a/drivers/gpu/drm/xe/xe_vm_types.h b/drivers/gpu/drm/xe/xe_vm_types.h
-index b94eb018d..2f5f74fed 100644
+index b94eb018d532b..2f5f74fed9d22 100644
 --- a/drivers/gpu/drm/xe/xe_vm_types.h
 +++ b/drivers/gpu/drm/xe/xe_vm_types.h
 @@ -561,6 +561,8 @@ struct xe_vma_ops {

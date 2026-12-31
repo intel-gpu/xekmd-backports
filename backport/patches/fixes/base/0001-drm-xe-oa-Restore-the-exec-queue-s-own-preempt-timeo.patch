@@ -1,0 +1,80 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Date: Tue, 22 Dec 2026 22:25:21 +0530
+Subject: [PATCH] drm/xe/oa: Restore the exec queue's own preempt timeout and
+ timeslice
+
+When an OA stream with DRM_XE_OA_PROPERTY_NO_PREEMPT is disabled, the
+exec queue's timeslice and preempt timeout are restored from the engine
+class. A non-LR exec queue has its preempt timeout clamped below its job
+timeout at creation, so this overwrites the clamped value and lets the
+context hold off other queues' jobs until their TDR fires.
+
+Save the exec queue's own values when the stream is opened and restore
+those instead.
+
+v2:
+- Save the values once at stream init, so a failed restore can't make a
+  later enable save 0 over them (Sashiko)
+- Add Fixes tag (Sashiko)
+
+Fixes: 406d058dc323 ("drm/xe/oa/uapi: Allow preemption to be disabled on the stream exec queue")
+Signed-off-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Reviewed-by: Matthew Auld <matthew.auld@intel.com>
+Link: https://patch.msgid.link/20261222165518.2200388-12-himal.prasad.ghimiray@intel.com
+Signed-off-by: Matt Roper <matthew.d.roper@intel.com>
+(cherry-picked from commit aedef09face57b7353bbceb7f80e01efdfc4d103 drm-xe-next)
+Signed-off-by: SYS SEOS AUTOBACKPORT <sys_seos_autobackport@intel.com>
+---
+ drivers/gpu/drm/xe/xe_oa.c       | 10 ++++++++--
+ drivers/gpu/drm/xe/xe_oa_types.h |  6 ++++++
+ 2 files changed, 14 insertions(+), 2 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_oa.c b/drivers/gpu/drm/xe/xe_oa.c
+index 2274fce4e0bbb..62f986cdd7afc 100644
+--- a/drivers/gpu/drm/xe/xe_oa.c
++++ b/drivers/gpu/drm/xe/xe_oa.c
+@@ -1599,8 +1599,8 @@ static int xe_oa_enable_preempt_timeslice(struct xe_oa_stream *stream)
+ 	int ret1, ret2;
+ 
+ 	/* Best effort recovery: try to revert both to original, irrespective of error */
+-	ret1 = q->ops->set_timeslice(q, stream->hwe->eclass->sched_props.timeslice_us);
+-	ret2 = q->ops->set_preempt_timeout(q, stream->hwe->eclass->sched_props.preempt_timeout_us);
++	ret1 = q->ops->set_timeslice(q, stream->saved_timeslice_us);
++	ret2 = q->ops->set_preempt_timeout(q, stream->saved_preempt_timeout_us);
+ 	if (ret1 || ret2)
+ 		goto err;
+ 	return 0;
+@@ -1956,6 +1956,12 @@ static int xe_oa_stream_init(struct xe_oa_stream *stream,
+ 	stream->periodic = param->period_exponent >= 0;
+ 	stream->period_exponent = param->period_exponent;
+ 	stream->no_preempt = param->no_preempt;
++	if (stream->no_preempt) {
++		/* Restored on disable, the queue's values may differ from the engine class */
++		stream->saved_timeslice_us = stream->exec_q->sched_props.timeslice_us;
++		stream->saved_preempt_timeout_us =
++			stream->exec_q->sched_props.preempt_timeout_us;
++	}
+ 	stream->wait_num_reports = param->wait_num_reports;
+ 
+ 	stream->xef = xe_file_get(param->xef);
+diff --git a/drivers/gpu/drm/xe/xe_oa_types.h b/drivers/gpu/drm/xe/xe_oa_types.h
+index e60a90bae1c66..66cad72e278ea 100644
+--- a/drivers/gpu/drm/xe/xe_oa_types.h
++++ b/drivers/gpu/drm/xe/xe_oa_types.h
+@@ -253,6 +253,12 @@ struct xe_oa_stream {
+ 	/** @no_preempt: Whether preemption and timeslicing is disabled for stream exec_q */
+ 	u32 no_preempt;
+ 
++	/** @saved_timeslice_us: exec_q timeslice restored when no_preempt is lifted */
++	u32 saved_timeslice_us;
++
++	/** @saved_preempt_timeout_us: exec_q preempt timeout restored when no_preempt is lifted */
++	u32 saved_preempt_timeout_us;
++
+ 	/** @xef: xe_file with which the stream was opened */
+ 	struct xe_file *xef;
+ 
+-- 
+2.43.0
+

@@ -20,11 +20,11 @@ Signed-off-by: Pravalika Gurram <pravalika.gurram@intel.com>
  3 files changed, 36 insertions(+), 17 deletions(-)
 
 diff --git a/drivers/gpu/drm/xe/xe_late_bind_fw.c b/drivers/gpu/drm/xe/xe_late_bind_fw.c
-index cc4bb9a54..b67f99c7b 100644
+index 1975412132031..8c1a921ca2d3d 100644
 --- a/drivers/gpu/drm/xe/xe_late_bind_fw.c
 +++ b/drivers/gpu/drm/xe/xe_late_bind_fw.c
-@@ -202,7 +202,7 @@ static int xe_late_bind_fw_num_fans(struct xe_late_bind *late_bind, u32 *num_fan
- 			     PCODE_MBOX(FAN_SPEED_CONTROL, FSC_READ_NUM_FANS, 0), num_fans, NULL);
+@@ -210,7 +210,7 @@ static int xe_late_bind_fw_num_fans(struct xe_late_bind *late_bind, u32 *num_fan
+ 	return 0;
  }
  
 -void xe_late_bind_wait_for_worker_completion(struct xe_late_bind *late_bind)
@@ -32,7 +32,7 @@ index cc4bb9a54..b67f99c7b 100644
  {
  	struct xe_device *xe = late_bind_to_xe(late_bind);
  	struct xe_late_bind_fw *lbfw;
-@@ -278,18 +278,12 @@ static void xe_late_bind_work(struct work_struct *work)
+@@ -286,18 +286,12 @@ static void xe_late_bind_work(struct work_struct *work)
  	xe_pm_runtime_put(xe);
  }
  
@@ -52,7 +52,7 @@ index cc4bb9a54..b67f99c7b 100644
  	for (fw_id = 0; fw_id < XE_LB_FW_MAX_ID; fw_id++) {
  		lbfw = &late_bind->late_bind_fw[fw_id];
  		if (lbfw->payload) {
-@@ -297,7 +291,6 @@ int xe_late_bind_fw_load(struct xe_late_bind *late_bind)
+@@ -305,7 +299,6 @@ int xe_late_bind_fw_load(struct xe_late_bind *late_bind)
  			queue_work(late_bind->wq, &lbfw->work);
  		}
  	}
@@ -60,7 +60,7 @@ index cc4bb9a54..b67f99c7b 100644
  }
  
  static int __xe_late_bind_fw_init(struct xe_late_bind *late_bind, u32 fw_id)
-@@ -430,7 +423,7 @@ static void xe_late_bind_component_unbind(struct device *xe_kdev,
+@@ -438,7 +431,7 @@ static void xe_late_bind_component_unbind(struct device *xe_kdev,
  	struct xe_device *xe = kdev_to_xe_device(xe_kdev);
  	struct xe_late_bind *late_bind = &xe->late_bind;
  
@@ -69,7 +69,7 @@ index cc4bb9a54..b67f99c7b 100644
  
  	late_bind->component.ops = NULL;
  }
-@@ -445,7 +438,7 @@ static void xe_late_bind_remove(void *arg)
+@@ -453,7 +446,7 @@ static void xe_late_bind_remove(void *arg)
  	struct xe_late_bind *late_bind = arg;
  	struct xe_device *xe = late_bind_to_xe(late_bind);
  
@@ -78,7 +78,7 @@ index cc4bb9a54..b67f99c7b 100644
  
  	late_bind->component_added = false;
  
-@@ -469,6 +462,30 @@ static bool late_bind_mei_enabled(struct xe_device *xe)
+@@ -477,6 +470,30 @@ static bool late_bind_mei_enabled(struct xe_device *xe)
  	return IS_ENABLED(CONFIG_INTEL_MEI_CSC);
  }
  
@@ -109,7 +109,7 @@ index cc4bb9a54..b67f99c7b 100644
  /**
   * xe_late_bind_init() - add xe mei late binding component
   * @late_bind: pointer to late bind structure.
-@@ -505,5 +522,7 @@ int xe_late_bind_init(struct xe_late_bind *late_bind)
+@@ -513,5 +530,7 @@ int xe_late_bind_init(struct xe_late_bind *late_bind)
  	if (err)
  		return err;
  
@@ -119,7 +119,7 @@ index cc4bb9a54..b67f99c7b 100644
 +	return 0;
  }
 diff --git a/drivers/gpu/drm/xe/xe_late_bind_fw.h b/drivers/gpu/drm/xe/xe_late_bind_fw.h
-index 07e437390..8896fea30 100644
+index 07e4373905395..8896fea3068e5 100644
 --- a/drivers/gpu/drm/xe/xe_late_bind_fw.h
 +++ b/drivers/gpu/drm/xe/xe_late_bind_fw.h
 @@ -11,7 +11,7 @@
@@ -133,7 +133,7 @@ index 07e437390..8896fea30 100644
  
  #endif
 diff --git a/drivers/gpu/drm/xe/xe_pm.c b/drivers/gpu/drm/xe/xe_pm.c
-index f7e277025..8d2e1400c 100644
+index b3ca14eb08f11..3932bd7f7ddf2 100644
 --- a/drivers/gpu/drm/xe/xe_pm.c
 +++ b/drivers/gpu/drm/xe/xe_pm.c
 @@ -184,7 +184,7 @@ int xe_pm_suspend(struct xe_device *xe)
@@ -154,7 +154,7 @@ index f7e277025..8d2e1400c 100644
  
  	drm_dbg(&xe->drm, "Device resumed\n");
  	xe_pm_block_end_signalling();
-@@ -730,7 +730,7 @@ int xe_pm_runtime_resume(struct xe_device *xe)
+@@ -734,7 +734,7 @@ int xe_pm_runtime_resume(struct xe_device *xe)
  		xe_sriov_vf_ccs_register_context(xe);
  
  	if (xe->d3cold.allowed)

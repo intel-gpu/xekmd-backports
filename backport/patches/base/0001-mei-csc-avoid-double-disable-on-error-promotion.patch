@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Alexander Usyskin <alexander.usyskin@intel.com>
+Date: Mon, 7 Dec 2026 14:53:08 +0200
+Subject: [PATCH] mei: csc: avoid double disable on error promotion
+
+PCI error can be promoted to pci_channel_io_perm_failure on recovery
+failure.
+In this case pci_error_detected() callback called twice.
+
+Second call to mei_csc_pci_error_detected() callback causes double
+execution of pci_disable_device().
+This leads to permanently disabled device and warning like:
+[  555.125855] mei_csc 0000:9b:00.0: disabling already-disabled device
+
+Fix this by disabling device in PCI error flow only when it is not
+already disabled.
+
+Cc: stable@vger.kernel.org
+Fixes: ff7472afb37d ("mei: csc: add pci error handling")
+Reported-by: Zekai Zhao <zekai.zhao@intel.com>
+Signed-off-by: Alexander Usyskin <alexander.usyskin@intel.com>
+Link: https://patch.msgid.link/20261207-csc_err_fix_double_disable-v1-1-5a7bca6694be@intel.com
+Signed-off-by: Greg Kroah-Hartman <gregkh@linuxfoundation.org>
+(cherry-picked from commit 91629b1395fd42e39a1ef99aa05c6e096503c2fd linux-next)
+Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
+---
+ drivers/misc/mei/pci-csc.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/drivers/misc/mei/pci-csc.c b/drivers/misc/mei/pci-csc.c
+index fc09cfb5cdc7..fb3664df93e8 100644
+--- a/drivers/misc/mei/pci-csc.c
++++ b/drivers/misc/mei/pci-csc.c
+@@ -282,7 +282,9 @@ static pci_ers_result_t mei_csc_pci_error_detected(struct pci_dev *pdev, pci_cha
+ 
+ 	mei_synchronize_irq(mdev);
+ 	mei_stop_fast(mdev);
+-	pci_disable_device(pdev);
++	/* Avoid double disable if upgraded to permanent failure */
++	if (pci_is_enabled(pdev))
++		pci_disable_device(pdev);
+ 
+ 	switch (state) {
+ 	case pci_channel_io_normal:
+-- 
+2.43.0
+

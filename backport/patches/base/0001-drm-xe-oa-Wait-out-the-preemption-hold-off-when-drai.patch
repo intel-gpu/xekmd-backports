@@ -1,0 +1,40 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Date: Tue, 22 Dec 2026 22:25:23 +0530
+Subject: [PATCH] drm/xe/oa: Wait out the preemption hold-off when draining the
+ stream
+
+The TDR now holds off a job that has not started for up to the
+preemption hold-off bound before escalating. On RCS with the 7.5s
+compute preempt timeout this exceeds the job timeout plus one second
+that xe_oa_stream_drain() waits for the last OA batch, so the stream can
+be torn down while the batch is still pending and later reprograms OA.
+
+Wait for the hold-off bound on top of the job timeout.
+
+Signed-off-by: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Reviewed-by: Matthew Auld <matthew.auld@intel.com>
+Link: https://patch.msgid.link/20261222165518.2200388-14-himal.prasad.ghimiray@intel.com
+Signed-off-by: Matt Roper <matthew.d.roper@intel.com>
+(cherry-picked from commit 3c65f9e8540d158f0f70ff5d2b03346962764704 linux-next)
+Signed-off-by: Bommu Krishnaiah <krishnaiah.bommu@intel.com>
+---
+ drivers/gpu/drm/xe/xe_oa.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/drivers/gpu/drm/xe/xe_oa.c b/drivers/gpu/drm/xe/xe_oa.c
+index b0732ff38866..c9b253698dda 100644
+--- a/drivers/gpu/drm/xe/xe_oa.c
++++ b/drivers/gpu/drm/xe/xe_oa.c
+@@ -897,6 +897,8 @@ static void xe_oa_stream_drain(struct xe_oa_stream *stream)
+ 	 * queue to prevent that, the TDR of a killed kernel exec queue resets the GT.
+ 	 */
+ 	timeout = msecs_to_jiffies(q->sched_props.job_timeout_ms) + HZ;
++	/* An unstarted batch may be held off by preemption before its TDR resolves it */
++	timeout += usecs_to_jiffies(xe_exec_queue_preempt_hold_off_us(q));
+ 	if (!dma_fence_wait_timeout(stream->last_fence, false, timeout))
+ 		drm_err(&stream->oa->xe->drm, "Timed out waiting for OA batch\n");
+ }
+-- 
+2.43.0
+

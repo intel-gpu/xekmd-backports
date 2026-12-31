@@ -1,0 +1,202 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Maciej Patelczyk <maciej.patelczyk@intel.com>
+Date: Thu, 19 Nov 2026 13:35:46 +0100
+Subject: [PATCH] drm/xe/eudebug: New PRELIM CONNECT number for v11
+
+The connection ioctl is different for v11 than it is for
+older v3 eudebug. Changing the prelim connection number
+so they do not point to the same.
+
+Signed-off-by: Maciej Patelczyk <maciej.patelczyk@intel.com>
+(cherry-picked from commit 20e18879d069da19cf85405765766ab91943a94d eudebug-v11-xe3p-prelim)
+Signed-off-by: Kanaka Raju Nayana <kanaka.raju.nayana@intel.com>
+---
+ .../ABI/testing/sysfs-driver-intel-xe-eudebug |  2 +-
+ drivers/gpu/drm/xe/xe_device.c                |  3 ++-
+ drivers/gpu/drm/xe/xe_eudebug.c               | 24 +++++++++----------
+ drivers/gpu/drm/xe/xe_eudebug.h               |  8 +++----
+ include/uapi/drm/xe_drm_prelim.h              | 20 +++++++++++-----
+ 5 files changed, 33 insertions(+), 24 deletions(-)
+
+diff --git a/Documentation/ABI/testing/sysfs-driver-intel-xe-eudebug b/Documentation/ABI/testing/sysfs-driver-intel-xe-eudebug
+index 5fc8a6d904c4..7706c86e0e21 100644
+--- a/Documentation/ABI/testing/sysfs-driver-intel-xe-eudebug
++++ b/Documentation/ABI/testing/sysfs-driver-intel-xe-eudebug
+@@ -9,7 +9,7 @@ Description:	RW. Controls whether the EU debugger interface is armed for
+ 		not. Writing a boolean value ("0"/"1", "n"/"y", "off"/"on")
+ 		enables or disables it. The interface starts out disabled.
+ 
+-		While disabled, PRELIM_DRM_IOCTL_XE_EUDEBUG_CONNECT fails with
++		While disabled, PRELIM_DRM_IOCTL_V2_XE_EUDEBUG_CONNECT fails with
+ 		-EOPNOTSUPP.
+ 
+ 		Writing 0 while any debugger connection is still attached,
+diff --git a/drivers/gpu/drm/xe/xe_device.c b/drivers/gpu/drm/xe/xe_device.c
+index 8c7e8d6f32f9..4df12575c9a9 100644
+--- a/drivers/gpu/drm/xe/xe_device.c
++++ b/drivers/gpu/drm/xe/xe_device.c
+@@ -237,7 +237,8 @@ static const struct drm_ioctl_desc xe_ioctls[] = {
+ 			  DRM_RENDER_ALLOW),
+ 	DRM_IOCTL_DEF_DRV(XE_VM_GET_PROPERTY, xe_vm_get_property_ioctl,
+ 			  DRM_RENDER_ALLOW),
+-	PRELIM_DRM_IOCTL_DEF_DRV(XE_EUDEBUG_CONNECT, prelim_xe_eudebug_connect_ioctl, DRM_RENDER_ALLOW),
++	/* XE_EUDEBUG_CONNECT - is for GEN < 35. Dropped for now. */
++	PRELIM_DRM_IOCTL_DEF_DRV(V2_XE_EUDEBUG_CONNECT, prelim_v2_xe_eudebug_connect_ioctl, DRM_RENDER_ALLOW),
+ };
+ 
+ static long xe_drm_ioctl(struct file *file, unsigned int cmd, unsigned long arg)
+diff --git a/drivers/gpu/drm/xe/xe_eudebug.c b/drivers/gpu/drm/xe/xe_eudebug.c
+index be0e85894df5..df2eb9278fa8 100644
+--- a/drivers/gpu/drm/xe/xe_eudebug.c
++++ b/drivers/gpu/drm/xe/xe_eudebug.c
+@@ -39,9 +39,9 @@
+  * DOC: Connection Establishment
+  *
+  * To debug a target DRM client, the debugger must first establish
+- * a connection with the PRELIM_DRM_IOCTL_XE_EUDEBUG_CONNECT ioctl, issued on a
++ * a connection with the PRELIM_DRM_IOCTL_V2_XE_EUDEBUG_CONNECT ioctl, issued on a
+  * DRM file descriptor of its own for the same device and taking a
+- * :c:type:`prelim_drm_xe_eudebug_connect`. On success the ioctl returns a new
++ * :c:type:`prelim_v2_drm_xe_eudebug_connect`. On success the ioctl returns a new
+  * file descriptor, the eudebug file descriptor, on which the debugger
+  * reads events and issues the eudebug ioctls. Closing it ends the
+  * connection.
+@@ -51,7 +51,7 @@
+  * with -EOPNOTSUPP. See Documentation/ABI/testing/sysfs-driver-intel-xe-eudebug.
+  *
+  * The debug target's DRM client file descriptor is passed into the
+- * connect ioctl via :c:member:`prelim_drm_xe_eudebug_connect.fd`.
++ * connect ioctl via :c:member:`prelim_v2_drm_xe_eudebug_connect.fd`.
+  * This is the fd that the target process obtained from open('/dev/dri/cardX').
+  *
+  * This file descriptor must be a valid DRM client fd in the debugger's
+@@ -75,7 +75,7 @@
+  * DOC: Security Model
+  *
+  * If you are inside the same process, you can connect to your own DRM client
+- * by simply passing its fd to prelim_drm_xe_eudebug_connect.
++ * by simply passing its fd to prelim_v2_drm_xe_eudebug_connect.
+  *
+  * For a remote process, possession of that process's DRM client fd is
+  * the capability: the connect ioctl adds no credential check of its own.
+@@ -2779,7 +2779,7 @@ static void xe_eudebug_lock_prime(struct xe_eudebug *d)
+ static int
+ xe_eudebug_connect(struct xe_device *xe,
+ 		   struct drm_file *drm_file,
+-		   struct prelim_drm_xe_eudebug_connect *param)
++		   struct prelim_v2_drm_xe_eudebug_connect *param)
+ {
+ 	const u64 known_open_flags = 0;
+ 	struct xe_eudebug *d;
+@@ -3369,22 +3369,22 @@ bool prelim_xe_eudebug_g2h_fail_acceptable(struct xe_gt *gt, u32 action, u32 g2h
+ }
+ 
+ /**
+- * prelim_xe_eudebug_connect_ioctl - Connect to eudebug interface
++ * prelim_v2_xe_eudebug_connect_ioctl - Connect to eudebug interface
+  * @dev : DRM device
+- * @data : ioctl data, (struct prelim_drm_xe_eudebug_connect)
++ * @data : ioctl data, (struct prelim_v2_drm_xe_eudebug_connect)
+  * @file : DRM file
+  *
+  * Connect to the eudebug interface.
+  *
+- * Return: eudebug filedesriptor on success, negative error code on failure.
++ * Return: eudebug file descriptor on success, negative error code on failure.
+  *
+  */
+-int prelim_xe_eudebug_connect_ioctl(struct drm_device *dev,
+-			     void *data,
+-			     struct drm_file *file)
++int prelim_v2_xe_eudebug_connect_ioctl(struct drm_device *dev,
++				       void *data,
++				       struct drm_file *file)
+ {
+ 	struct xe_device *xe = to_xe_device(dev);
+-	struct prelim_drm_xe_eudebug_connect * const param = data;
++	struct prelim_v2_drm_xe_eudebug_connect * const param = data;
+ 
+ 	return xe_eudebug_connect(xe, file, param);
+ }
+diff --git a/drivers/gpu/drm/xe/xe_eudebug.h b/drivers/gpu/drm/xe/xe_eudebug.h
+index 67e02200903f..38cdd68f62d4 100644
+--- a/drivers/gpu/drm/xe/xe_eudebug.h
++++ b/drivers/gpu/drm/xe/xe_eudebug.h
+@@ -48,9 +48,9 @@ struct xe_lrc;
+ 	for_each_hw_engine(__hwe, __gt, __id)	       \
+ 		for_each_if(xe_hw_engine_has_eudebug(__hwe))
+ 
+-int prelim_xe_eudebug_connect_ioctl(struct drm_device *dev,
+-			     void *data,
+-			     struct drm_file *file);
++int prelim_v2_xe_eudebug_connect_ioctl(struct drm_device *dev,
++				       void *data,
++				       struct drm_file *file);
+ 
+ void prelim_xe_eudebug_init(struct xe_device *xe);
+ void prelim_xe_eudebug_init_early(struct xe_device *xe);
+@@ -90,7 +90,7 @@ int prelim_xe_eudebug_sync_host(struct xe_exec_queue *q, struct xe_lrc *lrc);
+ 
+ #else
+ 
+-static inline int prelim_xe_eudebug_connect_ioctl(struct drm_device *dev,
++static inline int prelim_v2_xe_eudebug_connect_ioctl(struct drm_device *dev,
+ 					   void *data,
+ 					   struct drm_file *file) { return -EOPNOTSUPP; }
+ 
+diff --git a/include/uapi/drm/xe_drm_prelim.h b/include/uapi/drm/xe_drm_prelim.h
+index 0e2eb1408be3..38aae7ca7328 100644
+--- a/include/uapi/drm/xe_drm_prelim.h
++++ b/include/uapi/drm/xe_drm_prelim.h
+@@ -90,10 +90,18 @@
+  * components. Please add an unreserved ioctl number here to reserve that
+  * number.
+  */
+-#define PRELIM_DRM_XE_EUDEBUG_CONNECT		0x59
+ 
+-#define PRELIM_DRM_IOCTL_XE_EUDEBUG_CONNECT \
+-	DRM_IOW(DRM_COMMAND_BASE + PRELIM_DRM_XE_EUDEBUG_CONNECT, struct prelim_drm_xe_eudebug_connect)
++/*
++ * Reserved IOCTL numbers for older eudebug uAPI:
++ *  PRELIM_DRM_XE_DEBUG_METADATA_DESTROY    0x5c
++ *  PRELIM_DRM_XE_DEBUG_METADATA_CREATE     0x5b
++ *  PRELIM_DRM_XE_EUDEBUG_CONNECT           0x59
++ * Not used anymore. Do not use them.
++ */
++#define PRELIM_V2_DRM_XE_EUDEBUG_CONNECT		0x58
++
++#define PRELIM_DRM_IOCTL_V2_XE_EUDEBUG_CONNECT \
++	DRM_IOW(DRM_COMMAND_BASE + PRELIM_V2_DRM_XE_EUDEBUG_CONNECT, struct prelim_v2_drm_xe_eudebug_connect)
+ 
+ /**
+  * struct prelim_drm_xe_vm_bind_op_ext_debug_data - debug data extension struct for
+@@ -197,7 +205,7 @@ struct prelim_drm_xe_vm_bind_op_ext_debug_data {
+ #define     PRELIM_DRM_XE_EXEC_QUEUE_EUDEBUG_FLAG_PAGEFAULT_ENABLE	(1 << 1)
+ 
+ /**
+- * struct prelim_drm_xe_eudebug_connect - Input of &PRELIM_DRM_IOCTL_XE_EUDEBUG_CONNECT
++ * struct prelim_v2_drm_xe_eudebug_connect - Input of &PRELIM_DRM_IOCTL_V2_XE_EUDEBUG_CONNECT
+  *
+  * This structure is used to connect to an eudebug interface of target drm file.
+  *
+@@ -209,7 +217,7 @@ struct prelim_drm_xe_vm_bind_op_ext_debug_data {
+  * The ioctl waits for the target's resource ioctls in flight to finish,
+  * and fails with -EINTR if a fatal signal arrives meanwhile.
+  */
+-struct prelim_drm_xe_eudebug_connect {
++struct prelim_v2_drm_xe_eudebug_connect {
+ 	/** @extensions: Pointer to the first extension struct, if any */
+ 	__u64 extensions;
+ 
+@@ -227,7 +235,7 @@ struct prelim_drm_xe_eudebug_connect {
+  * DOC: PRELIM_DRM_XE_EUDEBUG_IOCTL_READ_EVENT
+  *
+  * Receive one event from the connection returned by
+- * &PRELIM_DRM_IOCTL_XE_EUDEBUG_CONNECT. The argument is a pointer to a
++ * &PRELIM_DRM_IOCTL_V2_XE_EUDEBUG_CONNECT. The argument is a pointer to a
+  * &struct prelim_drm_xe_eudebug_event filled in as described there.
+  *
+  * A connection starts out blocking, and then waits up to five seconds for
+-- 
+2.43.0
+

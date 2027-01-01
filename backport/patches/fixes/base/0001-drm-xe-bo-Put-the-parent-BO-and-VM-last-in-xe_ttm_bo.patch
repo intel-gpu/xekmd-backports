@@ -1,0 +1,86 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Sanjay Yadav <sanjay.kumar.yadav@intel.com>
+Date: Tue, 15 Dec 2026 16:07:48 +0530
+Subject: [PATCH] drm/xe/bo: Put the parent BO and VM last in
+ xe_ttm_bo_destroy()
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+xe_ttm_bo_destroy() puts the VM and the parent BO before it is done with
+the device. Since drm_gpuvm holds a device reference, either put can
+lead to the last device put, possibly from another context such as the
+VM destroy worker, while xe_ttm_bo_destroy() still uses the device for
+the vram_userfault lock.
+
+Do both puts last.
+
+v5:
+- Add Cc: stable (Matt).
+
+v4:
+- Split out from the VM put fix.
+
+Fixes: c2d72717e0a9 ("drm/gpuvm: take refcount on DRM device")
+Cc: stable@vger.kernel.org
+Cc: Matthew Brost <matthew.brost@intel.com>
+Cc: Thomas Hellström <thomas.hellstrom@linux.intel.com>
+Cc: Himal Prasad Ghimiray <himal.prasad.ghimiray@intel.com>
+Cc: Tejas Upadhyay <tejas.upadhyay@intel.com>
+Signed-off-by: Sanjay Yadav <sanjay.kumar.yadav@intel.com>
+Reviewed-by: Matthew Brost <matthew.brost@intel.com>
+Signed-off-by: Matthew Brost <matthew.brost@intel.com>
+Link: https://patch.msgid.link/b0ec7aa457cb09c3c20fc63696582172033f7f6d.1797222296.git.sanjay.kumar.yadav@intel.com
+Link: https://patch.msgid.link/20261218062243.106482-2-baoli.zhang@linux.intel.com
+Link: https://patch.msgid.link/20261218062243.106482-3-baoli.zhang@linux.intel.com
+Link: https://patch.msgid.link/20261218062243.106482-4-baoli.zhang@linux.intel.com
+Link: https://patch.msgid.link/20261218062243.106482-5-baoli.zhang@linux.intel.com
+Link: https://patch.msgid.link/20261218062243.106482-6-baoli.zhang@linux.intel.com
+Assisted-by: GNAI:gpt-6.1-sol
+(cherry-picked from commit 4c07419defdb41806bfb8d0d94264ac6e7ac76b9 drm-xe-next)
+Signed-off-by: SYS SEOS AUTOBACKPORT <sys_seos_autobackport@intel.com>
+---
+ drivers/gpu/drm/xe/xe_bo.c | 13 +++++++++----
+ 1 file changed, 9 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_bo.c b/drivers/gpu/drm/xe/xe_bo.c
+index e93a9245a1ef7..63d2829d3e689 100644
+--- a/drivers/gpu/drm/xe/xe_bo.c
++++ b/drivers/gpu/drm/xe/xe_bo.c
+@@ -2022,6 +2022,8 @@ static void xe_ttm_bo_destroy(struct ttm_buffer_object *ttm_bo)
+ {
+ 	struct xe_bo *bo = ttm_to_xe_bo(ttm_bo);
+ 	struct xe_device *xe = ttm_to_xe_device(ttm_bo->bdev);
++	struct xe_bo *parent = bo->parent_obj;
++	struct xe_vm *vm = NULL;
+ 	struct xe_tile *tile;
+ 	u8 id;
+ 
+@@ -2043,10 +2045,7 @@ static void xe_ttm_bo_destroy(struct ttm_buffer_object *ttm_bo)
+ #endif
+ 
+ 	if (bo->vm && xe_bo_is_user(bo))
+-		xe_vm_put(bo->vm);
+-
+-	if (bo->parent_obj)
+-		xe_bo_put(bo->parent_obj);
++		vm = bo->vm;
+ 
+ 	mutex_lock(&xe->mem_access.vram_userfault.lock);
+ 	if (!list_empty(&bo->vram_userfault_link))
+@@ -2054,6 +2053,12 @@ static void xe_ttm_bo_destroy(struct ttm_buffer_object *ttm_bo)
+ 	mutex_unlock(&xe->mem_access.vram_userfault.lock);
+ 
+ 	kfree(bo);
++
++	/* Either put may lead to the last device put, so don't use @xe after */
++	if (parent)
++		xe_bo_put(parent);
++	if (vm)
++		xe_vm_put(vm);
+ }
+ 
+ static void xe_gem_object_free(struct drm_gem_object *obj)
+-- 
+2.43.0
+

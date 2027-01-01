@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Gustavo Sousa <gustavo.sousa@intel.com>
+Date: Mon, 21 Dec 2026 17:00:03 -0300
+Subject: [PATCH] drm/xe/xe3p: Interpret resource copy fuse as mask of
+ sub-copies
+
+There was a Bspec update to the RESOURCE_COPY_ENABLE register noting
+that the fuse value is a bitmask of sub-copies.  Reflect that update
+in our driver by updating read_rescopy_fuses() treat any non-zero
+value as an indication that the resource copy is present.
+
+Bspec: 74623
+Fixes: dd7707871f1e ("drm/xe/xe3p: Read resource copy presence from fuse register")
+Reviewed-by: Matt Roper <matthew.d.roper@intel.com>
+Link: https://patch.msgid.link/20261221-xe3p-res-copy-fuse-subcopy-v2-1-37959a03188f@intel.com
+Signed-off-by: Gustavo Sousa <gustavo.sousa@intel.com>
+(cherry-picked from commit 98209c0af1b6728dbf0f9092b0c970016ad9faaf drm-xe-next)
+Signed-off-by: SYS SEOS AUTOBACKPORT <sys_seos_autobackport@intel.com>
+---
+ drivers/gpu/drm/xe/xe_hw_engine.c | 10 +++++-----
+ 1 file changed, 5 insertions(+), 5 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_hw_engine.c b/drivers/gpu/drm/xe/xe_hw_engine.c
+index 97b62aed1e7fa..96b4a86656475 100644
+--- a/drivers/gpu/drm/xe/xe_hw_engine.c
++++ b/drivers/gpu/drm/xe/xe_hw_engine.c
+@@ -917,12 +917,12 @@ static u32 read_rescopy_fuses(struct xe_gt *gt)
+ 				 xe_mmio_read32(&gt->mmio, RESOURCE_COPY_ENABLE));
+ 
+ 	/*
+-	 * Although the register field is 16-bits wide, we don't expect to ever
+-	 * see more than one resource copy engine (BCS0 in bit 0) enabled.
++	 * There is only one resource copy and each bit in the mask
++	 * represents a sub-copy.  We detect the presence of the
++	 * resource copy engine by checking that at least one sub-copy
++	 * is present.
+ 	 */
+-	xe_gt_WARN(gt, fuse & GENMASK(15, 1), "Unexpected resource copy fuse (%#x)\n", fuse);
+-
+-	return fuse & BIT(0);
++	return fuse ? 0x1 : 0x0;
+ }
+ 
+ static void read_copy_fuses(struct xe_gt *gt)
+-- 
+2.43.0
+

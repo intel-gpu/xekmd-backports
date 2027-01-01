@@ -1,0 +1,330 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Matthew Auld <matthew.auld@intel.com>
+Date: Thu, 17 Dec 2026 15:49:33 +0000
+Subject: [PATCH] drm/xe/dma-buf: keep non-p2p imported buffers in system
+ memory
+MIME-Version: 1.0
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: 8bit
+
+When an exported buffer is mapped by a foreign device lacking peer-to-peer
+DMA support (such as an integrated GPU for display offload),
+xe_dma_buf_map() migrates the buffer to XE_PL_TT so that system memory
+pages can be accessed by the importer.
+
+However, since commit 5c87fee3c96c ("drm/xe: Attempt to bring bos back
+to VRAM after eviction"), XE_PL_TT is marked with TTM_PL_FLAG_FALLBACK
+in the buffer's placement. When DMABUF_MOVE_NOTIFY was enabled by
+default (meaning dynamic attachments are no longer pinned on map), the
+next xe_bo_validate() during render submission sees TT as a fallback
+placement and attempts to migrate the buffer back to VRAM. This can lead
+to constant ping-pong.
+
+To fix this, introduce xe_bo_migrate_tt_sticky() which records a
+temporary sticky placement in XE_PL_TT on successful migration.
+Subsequent validations use this sticky placement to keep the buffer
+in system memory until the non-p2p attachment is detached or memory
+pressure forces a fallback to the default placement.
+
+v2:
+  - Only record sticky placement when the BO also has VRAM placements
+  - Only reset sticky placement in xe_bo_migrate() when migrating to a
+    non-TT placement, and update kerneldoc
+  - Assert BO lock is held in xe_bo_reset_sticky_placement()
+  - Also use xe_bo_migrate_tt_sticky() in xe_dma_buf_pin() when
+    !allow_vram
+  - Only reset sticky placement in xe_dma_buf_detach() when detaching a
+    non-p2p attachment
+  - Use a single ttm_bo_validate() call with XE_PL_TT primary and VRAM
+    fallback placements (backed by a bool sticky_tt) to avoid retrying
+    ttm_bo_validate() with a wounded ww_acquire_ctx on eviction
+    contention
+v3:
+  - Mark non-fault-mode drm_gpuvm_bo entries evicted in
+    xe_bo_reset_sticky_placement() when all sticky bits are cleared and
+    the BO is still unpinned in XE_PL_TT, so subsequent submissions
+    migrate it back to VRAM
+  - Convert sticky_tt from a bool to a u8 bitmask with
+    XE_BO_STICKY_TT_DMABUF so callers own independent sticky bits
+v4:
+  - Also mark non-fault-mode drm_gpuvm_bo entries evicted on the last
+    unpin in xe_bo_unpin_external() when all sticky bits are cleared and
+    a VRAM-capable BO is still in XE_PL_TT
+
+Link: https://gitlab.freedesktop.org/drm/xe/kernel/-/work_items/9415
+Fixes: 5c87fee3c96c ("drm/xe: Attempt to bring bos back to VRAM after eviction")
+Cc: stable@vger.kernel.org # v6.12+
+Cc: Thomas Hellström <thomas.hellstrom@linux.intel.com>
+Cc: Matthew Brost <matthew.brost@intel.com>
+Reviewed-by: Matthew Brost <matthew.brost@intel.com>
+Link: https://patch.msgid.link/20261217-drm-tip-v3-2-dba2e94b3d37@intel.com
+Signed-off-by: Matthew Auld <matthew.auld@intel.com>
+(cherry-picked from commit b5426d1b086394370f6d1ce1a8debfe95a6244ee drm-xe-next)
+Signed-off-by: SYS SEOS AUTOBACKPORT <sys_seos_autobackport@intel.com>
+---
+ drivers/gpu/drm/xe/xe_bo.c       | 114 ++++++++++++++++++++++++++++++-
+ drivers/gpu/drm/xe/xe_bo.h       |   6 ++
+ drivers/gpu/drm/xe/xe_bo_types.h |   7 ++
+ drivers/gpu/drm/xe/xe_dma_buf.c  |  23 ++++++-
+ 4 files changed, 146 insertions(+), 4 deletions(-)
+
+diff --git a/drivers/gpu/drm/xe/xe_bo.c b/drivers/gpu/drm/xe/xe_bo.c
+index f5db8ffe0b2cb..e93a9245a1ef7 100644
+--- a/drivers/gpu/drm/xe/xe_bo.c
++++ b/drivers/gpu/drm/xe/xe_bo.c
+@@ -3398,6 +3398,23 @@ int xe_bo_pin(struct xe_bo *bo, struct drm_exec *exec)
+ 	return 0;
+ }
+ 
++static void xe_bo_mark_vram_restore(struct xe_bo *bo)
++{
++	struct drm_gpuvm_bo *vm_bo;
++
++	xe_bo_assert_held(bo);
++
++	if (bo->sticky_tt || xe_bo_is_pinned(bo) ||
++	    !(bo->flags & XE_BO_FLAG_VRAM_MASK) ||
++	    !bo->ttm.resource || !xe_bo_is_mem_type(bo, XE_PL_TT))
++		return;
++
++	drm_gem_for_each_gpuvm_bo(vm_bo, &bo->ttm.base) {
++		if (!xe_vm_in_fault_mode(gpuvm_to_vm(vm_bo->vm)))
++			drm_gpuvm_bo_evict(vm_bo, true);
++	}
++}
++
+ /**
+  * xe_bo_unpin_external - unpin an external BO
+  * @bo: buffer object to be unpinned
+@@ -3417,6 +3434,7 @@ void xe_bo_unpin_external(struct xe_bo *bo)
+ 	xe_assert(xe, xe_bo_is_user(bo));
+ 
+ 	xe_bo_unpin_account(bo);
++	xe_bo_mark_vram_restore(bo);
+ 
+ 	/*
+ 	 * FIXME: If we always use the reserve / unreserve functions for locking
+@@ -3449,6 +3467,32 @@ void xe_bo_unpin(struct xe_bo *bo)
+ 	xe_bo_unpin_account(bo);
+ }
+ 
++static void xe_bo_sticky_tt_placement(struct xe_bo *bo,
++				      struct ttm_place *places,
++				      struct ttm_placement *placement)
++{
++	unsigned int i, c = 0;
++
++	places[c++] = (struct ttm_place){
++		.mem_type = XE_PL_TT,
++	};
++
++	for (i = 0; i < bo->placement.num_placement; i++) {
++		if (bo->placements[i].mem_type == XE_PL_TT)
++			continue;
++
++		xe_assert(xe_bo_device(bo), c < XE_BO_MAX_PLACEMENTS);
++		places[c] = bo->placements[i];
++		places[c].flags |= TTM_PL_FLAG_FALLBACK;
++		c++;
++	}
++
++	*placement = (struct ttm_placement){
++		.num_placement = c,
++		.placement = places,
++	};
++}
++
+ /**
+  * xe_bo_validate() - Make sure the bo is in an allowed placement
+  * @bo: The bo,
+@@ -3474,11 +3518,19 @@ int xe_bo_validate(struct xe_bo *bo, struct xe_vm *vm, bool allow_res_evict,
+ 		.no_wait_gpu = false,
+ 		.gfp_retry_mayfail = true,
+ 	};
++	struct ttm_place sticky_places[XE_BO_MAX_PLACEMENTS];
++	struct ttm_placement sticky_placement;
++	struct ttm_placement *placement = &bo->placement;
+ 	int ret;
+ 
+ 	if (xe_bo_is_pinned(bo))
+ 		return 0;
+ 
++	if (bo->sticky_tt) {
++		xe_bo_sticky_tt_placement(bo, sticky_places, &sticky_placement);
++		placement = &sticky_placement;
++	}
++
+ 	if (vm) {
+ 		lockdep_assert_held(&vm->lock);
+ 		xe_vm_assert_held(vm);
+@@ -3490,7 +3542,9 @@ int xe_bo_validate(struct xe_bo *bo, struct xe_vm *vm, bool allow_res_evict,
+ 	xe_vm_set_validating(vm, allow_res_evict);
+ 	trace_xe_bo_validate(bo);
+ 	xe_validation_assert_exec(xe_bo_device(bo), exec, &bo->ttm.base);
+-	ret = ttm_bo_validate(&bo->ttm, &bo->placement, &ctx);
++	ret = ttm_bo_validate(&bo->ttm, placement, &ctx);
++	if (!ret && bo->sticky_tt && !xe_bo_is_mem_type(bo, XE_PL_TT))
++		xe_bo_reset_sticky_placement(bo, bo->sticky_tt);
+ 	xe_vm_clear_validating(vm, allow_res_evict);
+ 
+ 	return ret;
+@@ -4027,6 +4081,7 @@ int xe_bo_migrate(struct xe_bo *bo, u32 mem_type, struct ttm_operation_ctx *tctx
+ 	};
+ 	struct ttm_placement placement;
+ 	struct ttm_place requested;
++	int ret;
+ 
+ 	xe_bo_assert_held(bo);
+ 	tctx = tctx ? tctx : &ctx;
+@@ -4061,7 +4116,62 @@ int xe_bo_migrate(struct xe_bo *bo, u32 mem_type, struct ttm_operation_ctx *tctx
+ 
+ 	if (!tctx->no_wait_gpu)
+ 		xe_validation_assert_exec(xe_bo_device(bo), exec, &bo->ttm.base);
+-	return ttm_bo_validate(&bo->ttm, &placement, tctx);
++	ret = ttm_bo_validate(&bo->ttm, &placement, tctx);
++	if (!ret && mem_type != XE_PL_TT)
++		xe_bo_reset_sticky_placement(bo, bo->sticky_tt);
++	return ret;
++}
++
++/**
++ * xe_bo_migrate_tt_sticky - Migrate an object to TT and record its placement as sticky
++ * @bo: The buffer object to migrate.
++ * @mask: Bitmask of XE_BO_STICKY_TT_* flags identifying the sticky owner(s).
++ * @tctx: The ttm_operation_ctx to use for migration, or NULL for default.
++ * @exec: The drm_exec transaction to use for exhaustive eviction.
++ *
++ * Like xe_bo_migrate() to XE_PL_TT, but on success records @mask in
++ * @bo->sticky_tt so that subsequent validations try to keep the object in TT
++ * instead of falling back to the default placement. The stickiness is removed
++ * if validation falls back to the default placement (e.g. under memory
++ * pressure), on any migration to a non-TT placement, or once all recorded bits
++ * are cleared via xe_bo_reset_sticky_placement().
++ *
++ * Return: 0 on success. Negative error code on failure.
++ */
++int xe_bo_migrate_tt_sticky(struct xe_bo *bo, u8 mask,
++			    struct ttm_operation_ctx *tctx,
++			    struct drm_exec *exec)
++{
++	int ret;
++
++	xe_assert(xe_bo_device(bo), mask);
++
++	ret = xe_bo_migrate(bo, XE_PL_TT, tctx, exec);
++	if (!ret && (bo->flags & XE_BO_FLAG_VRAM_MASK))
++		bo->sticky_tt |= mask;
++	return ret;
++}
++
++/**
++ * xe_bo_reset_sticky_placement - Reset sticky placement bits for an object
++ * @bo: The buffer object whose sticky placement bits should be cleared.
++ * @mask: Bitmask of XE_BO_STICKY_TT_* flags to clear.
++ *
++ * Clear @mask from any sticky placement bits recorded by
++ * xe_bo_migrate_tt_sticky(). Once all sticky bits are cleared, subsequent
++ * validations return to the default placement; if the object is currently
++ * unpinned in XE_PL_TT, mark non-fault-mode GPUVM bindings evicted so the next
++ * submission revalidates it back to its preferred placement.
++ */
++void xe_bo_reset_sticky_placement(struct xe_bo *bo, u8 mask)
++{
++	xe_bo_assert_held(bo);
++
++	if (!bo->sticky_tt)
++		return;
++
++	bo->sticky_tt &= ~mask;
++	xe_bo_mark_vram_restore(bo);
+ }
+ 
+ /**
+diff --git a/drivers/gpu/drm/xe/xe_bo.h b/drivers/gpu/drm/xe/xe_bo.h
+index b255ba2b5ef52..60925396d2a90 100644
+--- a/drivers/gpu/drm/xe/xe_bo.h
++++ b/drivers/gpu/drm/xe/xe_bo.h
+@@ -435,8 +435,14 @@ uint64_t vram_region_gpu_offset(struct ttm_resource *res);
+ 
+ bool xe_bo_can_migrate(struct xe_bo *bo, u32 mem_type);
+ 
++#define XE_BO_STICKY_TT_DMABUF		BIT(0)
++
+ int xe_bo_migrate(struct xe_bo *bo, u32 mem_type, struct ttm_operation_ctx *ctc,
+ 		  struct drm_exec *exec);
++int xe_bo_migrate_tt_sticky(struct xe_bo *bo, u8 mask,
++			    struct ttm_operation_ctx *ctc,
++			    struct drm_exec *exec);
++void xe_bo_reset_sticky_placement(struct xe_bo *bo, u8 mask);
+ int xe_bo_evict(struct xe_bo *bo, struct drm_exec *exec);
+ 
+ int xe_bo_evict_pinned(struct xe_bo *bo);
+diff --git a/drivers/gpu/drm/xe/xe_bo_types.h b/drivers/gpu/drm/xe/xe_bo_types.h
+index 517114bef8c0e..d1dc99f890db0 100644
+--- a/drivers/gpu/drm/xe/xe_bo_types.h
++++ b/drivers/gpu/drm/xe/xe_bo_types.h
+@@ -104,6 +104,13 @@ struct xe_bo {
+ 	/** @ccs_cleared: true means that CCS region of BO is already cleared */
+ 	bool ccs_cleared;
+ 
++	/**
++	 * @sticky_tt: Bitmask of XE_BO_STICKY_TT_* flags keeping the BO in
++	 * XE_PL_TT across validations until cleared or forced to fall back
++	 * under memory pressure. Protected by the BO's dma-resv lock.
++	 */
++	u8 sticky_tt;
++
+ 	/** @bb_ccs: BB instructions of CCS read/write. Valid only for VF */
+ 	struct xe_mem_pool_node *bb_ccs[XE_SRIOV_VF_CCS_CTX_COUNT];
+ 
+diff --git a/drivers/gpu/drm/xe/xe_dma_buf.c b/drivers/gpu/drm/xe/xe_dma_buf.c
+index 657c08b9ebaef..3430a35bbe66f 100644
+--- a/drivers/gpu/drm/xe/xe_dma_buf.c
++++ b/drivers/gpu/drm/xe/xe_dma_buf.c
+@@ -43,6 +43,23 @@ static void xe_dma_buf_detach(struct dma_buf *dmabuf,
+ 			      struct dma_buf_attachment *attach)
+ {
+ 	struct drm_gem_object *obj = attach->dmabuf->priv;
++	struct xe_bo *bo = gem_to_xe_bo(obj);
++
++	if (!attach->peer2peer) {
++		bool has_non_p2p = false;
++		struct dma_buf_attachment *a;
++
++		dma_resv_lock(dmabuf->resv, NULL);
++		list_for_each_entry(a, &dmabuf->attachments, node) {
++			if (!a->peer2peer) {
++				has_non_p2p = true;
++				break;
++			}
++		}
++		if (!has_non_p2p)
++			xe_bo_reset_sticky_placement(bo, XE_BO_STICKY_TT_DMABUF);
++		dma_resv_unlock(dmabuf->resv);
++	}
+ 
+ 	xe_pm_runtime_put(to_xe_device(obj->dev));
+ }
+@@ -71,7 +88,8 @@ static int xe_dma_buf_pin(struct dma_buf_attachment *attach)
+ 	}
+ 
+ 	if (!allow_vram) {
+-		ret = xe_bo_migrate(bo, XE_PL_TT, NULL, exec);
++		ret = xe_bo_migrate_tt_sticky(bo, XE_BO_STICKY_TT_DMABUF,
++					      NULL, exec);
+ 		if (ret) {
+ 			if (ret != -EINTR && ret != -ERESTARTSYS)
+ 				drm_dbg(&xe->drm,
+@@ -113,7 +131,8 @@ static struct sg_table *xe_dma_buf_map(struct dma_buf_attachment *attach,
+ 
+ 	if (!xe_bo_is_pinned(bo)) {
+ 		if (!attach->peer2peer)
+-			r = xe_bo_migrate(bo, XE_PL_TT, NULL, exec);
++			r = xe_bo_migrate_tt_sticky(bo, XE_BO_STICKY_TT_DMABUF,
++						    NULL, exec);
+ 		else
+ 			r = xe_bo_validate(bo, NULL, false, exec);
+ 		if (r)
+-- 
+2.43.0
+

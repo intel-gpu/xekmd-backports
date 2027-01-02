@@ -39,16 +39,16 @@ export KLIB KLIB_BUILD BACKPORT_DIR KMODDIR KMODPATH_ARG TARGET_KERNEL_NAME
 #                 The base kernel PMT/VSEC must match the Xe PMT/VSEC interface;
 #                 keeping it aligned is the base kernel's responsibility.
 #
-BUILD_CONFIG_VARIANT := disablevsec
+BUILD_CONFIG_VARIANT := disablevsec enable-xe-i2c
 
 ifneq ($(BUILD_CONFIG),)
-ifeq ($(filter $(BUILD_CONFIG),$(BUILD_CONFIG_VARIANT)),)
+ifneq ($(filter-out $(BUILD_CONFIG_VARIANT),$(BUILD_CONFIG)),)
 $(error Invalid BUILD_CONFIG=$(BUILD_CONFIG), supported: $(BUILD_CONFIG_VARIANT))
 endif
 endif
 
 export DISABLE_VSEC=0
-ifeq ($(BUILD_CONFIG), disablevsec)
+ifneq ($(filter disablevsec,$(BUILD_CONFIG)),)
 DISABLE_VSEC=1
 endif
 
@@ -208,6 +208,8 @@ help: defconfig-help
 	@echo "Build config variants (BUILD_CONFIG=<variant>):"
 	@echo "  disablevsec     - Skip DKMS PMT/VSEC modules, Xe uses base kernel PMT/VSEC"
 	@echo "                    (base kernel PMT/VSEC must match the Xe PMT/VSEC interface)"
+	@echo "  enable-xe-i2c   - Enable Xe I2C when the kernel has the required DesignWare support"
+	@echo "  Combine options: BUILD_CONFIG='disablevsec enable-xe-i2c'"
 	@echo ""
 	@echo "Execute "make" or "make all" to build all targets marked with [*]"
 else

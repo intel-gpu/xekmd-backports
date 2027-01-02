@@ -286,7 +286,9 @@ static pci_ers_result_t mei_csc_pci_error_detected(struct pci_dev *pdev, pci_cha
 
 	mei_synchronize_irq(mdev);
 	mei_stop_fast(mdev);
-	pci_disable_device(pdev);
+	/* Avoid double disable if upgraded to permanent failure */
+	if (pci_is_enabled(pdev))
+		pci_disable_device(pdev);
 
 	switch (state) {
 	case pci_channel_io_normal:

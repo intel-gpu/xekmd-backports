@@ -83,7 +83,8 @@ EXPORT_SYMBOL_NS_GPL(pmt_telem_read_mmio, "INTEL_PMT");
 /*
  * sysfs
  */
-#ifdef BPM_CONST_STRUCT_BIN_ATTRIBUTE_IS_NOT_PRESENT
+#if defined(BPM_CONST_STRUCT_BIN_ATTRIBUTE_IS_NOT_PRESENT) && \
+	defined(BPM_STRUCT_BIN_ATTRIBUTE_READ_NEW_NOT_PRESENT)
 static ssize_t
 intel_pmt_read(struct file *filp, struct kobject *kobj,
 	       struct bin_attribute *attr, char *buf, loff_t off,

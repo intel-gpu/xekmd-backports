@@ -40,6 +40,15 @@ This format provides direct traceability to the Xe KMD Backport and OOT-backport
 
 | Release version | Source | SHA | Commit header |
 |---|---|---|---|
+| `xebr_v7.3.39_261118.27` | | | |
+| | oot-backport/main | [`1430937e6`](<https://github.com/intel-gpu/xekmd-backports/commit/1430937e6e7964c0b717905fc703ef1be829e590>) | autotools/m4: Manage memdesc_flags_t availability |
+| | oot-backport/main | [`a9834bd2a`](<https://github.com/intel-gpu/xekmd-backports/commit/a9834bd2a49091ddb3766135802b4827be8ff377>) | Add BUILD_CONFIG variants and disablevsec to skip PMT/VSEC |
+| | oot-backport/main | [`f78e9436a`](<https://github.com/intel-gpu/xekmd-backports/commit/f78e9436a3e507421472be0e6e5c5fb891fb20c7>) | FIXME: Check drm_gpuvm_prepare_objects for drm_gpuvm DKMS |
+| | oot-backport/main | [`d16c01fb0`](<https://github.com/intel-gpu/xekmd-backports/commit/d16c01fb0692b6f2594854f462f838a9a495402a>) | autotools/m4: Manage memdesc_flags_t availability |
+| | oot-backport/main | [`43e7cf910`](<https://github.com/intel-gpu/xekmd-backports/commit/43e7cf910186d37bfa61f885784a863034890718>) | patches: fix intel_pmt_read() const mismatch with read_new |
+| | oot-backport/main | [`4b6ce134c`](<https://github.com/intel-gpu/xekmd-backports/commit/4b6ce134c7fea01ff0a7c1b994df59e376cde918>) | Run dma-buf probes against the target kernel in m4 |
+| | oot-backport/main | [`e85f2c810`](<https://github.com/intel-gpu/xekmd-backports/commit/e85f2c8100832732db57dcd4e9f16b5eec81ec13>) | compile.sh: fix make -j0 failure on single-CPU systems |
+| | linux-next | [`91629b139`](<https://git.kernel.org/pub/scm/linux/kernel/git/next/linux-next.git/commit/?id=91629b1395fd42e39a1ef99aa05c6e096503c2fd>) | mei: csc: avoid double disable on error promotion |
 | `xebr_v7.3.38_261118.24` | | | |
 | | oot-backport/main | [`912a13e62`](<https://github.com/intel-gpu/xekmd-backports/commit/912a13e62f1871c1222c1aeacca5a59cb54f3324>) | autotools: Add identifier check for RHEL 10.2 |
 | `xebr_v7.3.38_261118.23` | | | |

@@ -51,6 +51,9 @@ RELEASE_VERSION=$(DEV_TAG).$(BKPT_VER)
 # Distro suffix (e.g., el10_1) for RPM packaging - supports RHEL 9 and 10 only
 DISTRO_SUFFIX=@DOLLAR_SIGN@(shell cat $(KLIB_BUILD)/include/generated/utsrelease.h 2>/dev/null | grep UTS_RELEASE | cut -d '"' -f2 | grep -oE 'el(9|10)_[0-9]+' | head -1)
 
+# Build config variant, e.g. BUILD_CONFIG=disablevsec; supported variants are defined in src/Makefile
+BUILD_CONFIG_ARG = @DOLLAR_SIGN@(if @DOLLAR_SIGN@(BUILD_CONFIG),-s @DOLLAR_SIGN@(BUILD_CONFIG))
+
 #------------------------------------------------------------------------------
 #
 # DKMS Package Targets
@@ -131,7 +134,7 @@ xe-dkms-deb-pkg-build: clean
 			fi		\
 		fi 		\
 	done > debian/$(XE_PKG_NAME).install.in
-	$(CONFIG_SHELL) $(XE_DKMS_MK_DKMS) -n $(XE_PKG_NAME) -v $(XE_PKG_VERSION) -r $(XE_PKG_RELEASE) > debian/$(XE_PKG_NAME).dkms.in
+	$(CONFIG_SHELL) $(XE_DKMS_MK_DKMS) -n $(XE_PKG_NAME) -v $(XE_PKG_VERSION) -r $(XE_PKG_RELEASE) $(BUILD_CONFIG_ARG) > debian/$(XE_PKG_NAME).dkms.in
 	$(CONFIG_SHELL) $(XE_DKMS_MK_README) -n $(XE_PKG_NAME) -v $(XE_PKG_VERSION) -r $(XE_PKG_RELEASE) > debian/README.Debian
 	$(CONFIG_SHELL) $(XE_DKMS_MK_COPYRIGHT) -n $(XE_PKG_NAME) -v $(XE_PKG_VERSION) -r $(XE_PKG_RELEASE) > debian/copyright
 	+dch -l "+i${XE_PKG_RELEASE}-" -m "build ${XE_PKG_RELEASE}"
@@ -146,7 +149,7 @@ xe-dkms-rpm-pkg-build: clean
 	mkdir -p rpm
 	mkdir -p ~/rpmbuild/SOURCES
 	@DOLLAR_SIGN@(CONFIG_SHELL) @DOLLAR_SIGN@(XE_RPM_MK_SPEC) -n @DOLLAR_SIGN@(XE_PKG_NAME) -v @DOLLAR_SIGN@(XE_RPM_PKG_VERSION) -r @DOLLAR_SIGN@(XE_RPM_PKG_RELEASE) @DOLLAR_SIGN@(if @DOLLAR_SIGN@(DISTRO_SUFFIX),-d @DOLLAR_SIGN@(DISTRO_SUFFIX)) -z dkms > rpm/@DOLLAR_SIGN@(XE_PKG_NAME).spec
-	@DOLLAR_SIGN@(CONFIG_SHELL) @DOLLAR_SIGN@(XE_RPM_MK_DKMS) -n @DOLLAR_SIGN@(XE_PKG_NAME) -v @DOLLAR_SIGN@(XE_RPM_PKG_VERSION) -r @DOLLAR_SIGN@(XE_RPM_PKG_RELEASE) > rpm/@DOLLAR_SIGN@(XE_PKG_NAME).dkms.conf
+	@DOLLAR_SIGN@(CONFIG_SHELL) @DOLLAR_SIGN@(XE_RPM_MK_DKMS) -n @DOLLAR_SIGN@(XE_PKG_NAME) -v @DOLLAR_SIGN@(XE_RPM_PKG_VERSION) -r @DOLLAR_SIGN@(XE_RPM_PKG_RELEASE) @DOLLAR_SIGN@(BUILD_CONFIG_ARG) > rpm/@DOLLAR_SIGN@(XE_PKG_NAME).dkms.conf
 	cp -r src m4 debian Makefile* configure* aclocal.m4 AUTHORS ChangeLog COPYING INSTALL NEWS oot-build.sh ~/rpmbuild/SOURCES/ 2>/dev/null || true
 	+rpmbuild -bb --define "_sourcedir @DOLLAR_SIGN@(PWD)" rpm/@DOLLAR_SIGN@(XE_PKG_NAME).spec
 
@@ -224,3 +227,6 @@ help:
 	@echo "    KLIB_BUILD          - Kernel build directory (default: \$$(KLIB)/build)"
 	@echo "    LINUX_OBJ           - Kernel object directory (required for modules/config targets)"
 	@echo "    BUILD_VERSION       - Override RELEASE version (default: 1)"
+	@echo "    BUILD_CONFIG        - Build config variant (see 'make -C src help'), e.g.:"
+	@echo "                          disablevsec: skip DKMS PMT/VSEC modules, Xe uses base kernel PMT/VSEC"
+	@echo "                          (base kernel PMT/VSEC must match the Xe PMT/VSEC interface)"

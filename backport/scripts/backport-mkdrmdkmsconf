@@ -43,7 +43,7 @@ sed -e '/^DEL/d' -e 's/^\t*//' <<EOF
 	PACKAGE_VERSION="$PKG_VER"
 	AUTOINSTALL="yes"
 
-	MAKE="${BUILD_CONFIG_EXPORT}export LEX=flex; export YACC=bison; KSRC=/usr/src/kernels/\\\$kernelver; if [ ! -d \\\$KSRC ]; then KSRC=/lib/modules/\\\$kernelver/build; fi; ./oot-build.sh compile \\\$KSRC"
+	MAKE="${BUILD_CONFIG_EXPORT}export LEX=flex; export YACC=bison; ./oot-build.sh compile \\\$kernel_source_dir /etc/dkms/intel-xe-dkms-build.conf"
 
 	CLEAN="export LEX=flex; export YACC=bison; 'make' -C src clean 2>/dev/null || true; 'make' mrproper 2>/dev/null || true"
 
@@ -74,11 +74,26 @@ sed -e '/^DEL/d' -e 's/^\t*//' <<EOF
 	DEST_MODULE_LOCATION[\$i]="/updates"
 	i=\$((i + 1))
 
+	# Build options from /etc/dkms/intel-xe-dkms-build.conf (KEY=yes|no).
+	# With XE_SKIP_VSEC=yes the PMT/VSEC modules are neither built nor
+	# installed. The build (src/Makefile) reads the same file.
+	xe_build_conf_get() {
+		local conf="\${XE_DKMS_BUILD_CONF:-/etc/dkms/intel-xe-dkms-build.conf}"
+		[ -r "\$conf" ] || return 0
+		sed -n -e 's/#.*//' -e "s/^[[:space:]]*\$1=//p" "\$conf" | tail -n 1 | tr -d "[:space:]\"'"
+	}
+
+	# PMT/VSEC is skipped if the package was generated with
+	# BUILD_CONFIG=disablevsec, or if XE_SKIP_VSEC=yes in the build config file.
 	select_vsec_pmt() {
 		case "$BUILD_TYPE" in
-			disablevsec) echo "false" ;;
-			*) echo "true" ;;
+			disablevsec) echo "false"; return ;;
 		esac
+		if [ "\$(xe_build_conf_get XE_SKIP_VSEC)" = "yes" ]; then
+			echo "false"
+		else
+			echo "true"
+		fi
 	}
 
 	if [ "\$(select_vsec_pmt)" = "true" ]; then

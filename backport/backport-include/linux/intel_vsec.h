@@ -3,7 +3,8 @@
 #define _BACKPORT_INTEL_VSEC_H
 
 /*
- * BUILD_CONFIG=disablevsec: Xe uses the base kernel's PMT/VSEC, which must match
+ * BUILD_CONFIG=disablevsec, or XE_SKIP_VSEC=yes in /etc/dkms/intel-xe-dkms-build.conf:
+ * Xe uses the base kernel's PMT/VSEC, which must match
  * the Xe PMT/VSEC interface (base kernel's responsibility).
  */
 #if !IS_ENABLED(CPTCFG_INTEL_VSEC)

@@ -71,11 +71,26 @@ sed -e '/^DEL/d' -e 's/^\t*//' <<EOF
 	DEST_MODULE_LOCATION[\$i]="/updates"
 	i=\$((i + 1))
 
+	# Build options from /etc/dkms/intel-xe-dkms-build.conf (KEY=yes|no).
+	# With XE_SKIP_VSEC=yes the PMT/VSEC modules are neither built nor
+	# installed. The build (src/Makefile) reads the same file.
+	xe_build_conf_get() {
+		local conf="\${XE_DKMS_BUILD_CONF:-/etc/dkms/intel-xe-dkms-build.conf}"
+		[ -r "\$conf" ] || return 0
+		sed -n -e 's/#.*//' -e "s/^[[:space:]]*\$1=//p" "\$conf" | tail -n 1 | tr -d "[:space:]\"'"
+	}
+
+	# PMT/VSEC is skipped if the package was generated with
+	# BUILD_CONFIG=disablevsec, or if XE_SKIP_VSEC=yes in the build config file.
 	select_vsec_pmt() {
 		case "$BUILD_TYPE" in
-			disablevsec) echo "false" ;;
-			*) echo "true" ;;
+			disablevsec) echo "false"; return ;;
 		esac
+		if [ "\$(xe_build_conf_get XE_SKIP_VSEC)" = "yes" ]; then
+			echo "false"
+		else
+			echo "true"
+		fi
 	}
 
 	if [ "\$(select_vsec_pmt)" = "true" ]; then
@@ -275,6 +290,6 @@ sed -e '/^DEL/d' -e 's/^\t*//' <<EOF
 		fi
 	}
 
-	MAKE="${BUILD_CONFIG_EXPORT}export LEX=flex; export YACC=bison; pwd; autoreconf --install; autoconf ; autoheader ;automake --add-missing ;./configure --enable-linux-builtin --with-linux=/lib/modules/\$kernelver/build; cp src/defconfigs/$XE_CONFIG src/.config ; make olddefconfig; make -j\$(num_cpu_cores) modules"
+	MAKE="${BUILD_CONFIG_EXPORT}export XE_DKMS_BUILD_CONF=/etc/dkms/intel-xe-dkms-build.conf; export LEX=flex; export YACC=bison; pwd; autoreconf --install; autoconf ; autoheader ;automake --add-missing ;./configure --enable-linux-builtin --with-linux=/lib/modules/\$kernelver/build; cp src/defconfigs/$XE_CONFIG src/.config ; make olddefconfig; make -j\$(num_cpu_cores) modules"
 	CLEAN="export LEX=flex; export YACC=bison; 'make' mrproper"
 EOF

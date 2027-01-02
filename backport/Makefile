@@ -34,10 +34,22 @@ TARGET_KERNEL_NAME=$(shell echo $(KLIB_BUILD) | cut -d "/" -f 4 2>/dev/null || e
 export KLIB KLIB_BUILD BACKPORT_DIR KMODDIR KMODPATH_ARG TARGET_KERNEL_NAME
 
 #
-# Build config variants, selected with BUILD_CONFIG=<variant>
+# PMT/VSEC can be skipped in two ways (either one is enough):
+#
+# 1) Build config variant, selected with BUILD_CONFIG=<variant>
+#    (fixed when the package is generated: make deb/rpm BUILD_CONFIG=...)
 #   disablevsec : skip DKMS PMT/VSEC modules, Xe uses the base kernel's PMT/VSEC.
-#                 The base kernel PMT/VSEC must match the Xe PMT/VSEC interface;
-#                 keeping it aligned is the base kernel's responsibility.
+#
+# 2) Build options, read from /etc/dkms/intel-xe-dkms-build.conf
+# (override: XE_DKMS_BUILD_CONF). KEY=yes|no lines, '#' starts a comment.
+# A missing file or key means "no".
+#   XE_SKIP_VSEC=yes : skip DKMS PMT/VSEC modules (intel_vsec, pmt_class,
+#                pmt_telemetry, pmt_crashlog, pmt_discovery), Xe uses the base
+#                kernel's PMT/VSEC. The base kernel PMT/VSEC must match the Xe
+#                PMT/VSEC interface; keeping it aligned is the base kernel's
+#                responsibility.
+#   XE_I2C=yes       : handled by configure (autotools/m4/i2c_xe.m4).
+# The generated dkms.conf reads the same file, so the install list matches.
 #
 BUILD_CONFIG_VARIANT := disablevsec
 
@@ -47,8 +59,22 @@ $(error Invalid BUILD_CONFIG=$(BUILD_CONFIG), supported: $(BUILD_CONFIG_VARIANT)
 endif
 endif
 
+XE_DKMS_BUILD_CONF ?= /etc/dkms/intel-xe-dkms-build.conf
+HASH := \#
+XE_SKIP_VSEC := $(shell sed -n -e 's/$(HASH).*//' -e 's/^[[:space:]]*XE_SKIP_VSEC=//p' $(XE_DKMS_BUILD_CONF) 2>/dev/null | tail -n 1 | tr -d "[:space:]\"'")
+ifeq ($(XE_SKIP_VSEC),)
+XE_SKIP_VSEC := no
+endif
+ifeq ($(filter yes no,$(XE_SKIP_VSEC)),)
+$(warning $(XE_DKMS_BUILD_CONF): invalid XE_SKIP_VSEC='$(XE_SKIP_VSEC)' (expected yes or no), using no)
+XE_SKIP_VSEC := no
+endif
+
 export DISABLE_VSEC=0
-ifeq ($(BUILD_CONFIG), disablevsec)
+ifeq ($(BUILD_CONFIG),disablevsec)
+DISABLE_VSEC=1
+endif
+ifeq ($(XE_SKIP_VSEC),yes)
 DISABLE_VSEC=1
 endif
 
@@ -207,6 +233,10 @@ help: defconfig-help
 	@echo ""
 	@echo "Build config variants (BUILD_CONFIG=<variant>):"
 	@echo "  disablevsec     - Skip DKMS PMT/VSEC modules, Xe uses base kernel PMT/VSEC"
+	@echo ""
+	@echo "Build options (KEY=yes|no in /etc/dkms/intel-xe-dkms-build.conf, default no):"
+	@echo "  XE_I2C=yes      - Build xe_i2c (I2C/AMC) support"
+	@echo "  XE_SKIP_VSEC=yes - Skip DKMS PMT/VSEC modules, Xe uses base kernel PMT/VSEC"
 	@echo "                    (base kernel PMT/VSEC must match the Xe PMT/VSEC interface)"
 	@echo ""
 	@echo "Execute "make" or "make all" to build all targets marked with [*]"
